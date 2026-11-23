@@ -18,7 +18,7 @@ struct ClaudeBarApp: App {
             HStack(spacing: 3) {
                 if store.isBlocked {
                     Image(systemName: "nosign")
-                } else if store.isOverThreshold {
+                } else if store.showsLimitWarning {
                     Image(systemName: "exclamationmark.triangle.fill")
                 } else if let u = store.maxLimitUtilization {
                     MenuBarMiniGauge(fraction: u / 100)

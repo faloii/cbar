@@ -213,22 +213,25 @@ enum CLI {
                 .map { ["model": $0.model, "turns": $0.turns, "capped": $0.capped] as [String: Any] }
         }
         if let l = limits {
+            let liveCaps = ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: s.generatedAt)
             obj["planLimits"] = [
                 "fetchedAt": ISO8601DateFormatter().string(from: l.fetchedAt),
                 "stale": l.stale,
                 "error": l.error as Any,
                 "session5h": windowObj(l.session5h),
                 "weekly7d": windowObj(l.weekly7d),
-                "weeklyScoped": ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d,
-                                                         now: s.generatedAt).map { c -> [String: Any] in
-                    let sc = c.cap
-                    return ["model": sc.model, "window": windowObj(sc.window),
-                            "allowancePctOfWeekly": sc.allowancePctOfWeekly as Any,
-                            "usedPctOfWeekly": sc.usedPctOfWeekly as Any,
-                            "bindsFirst": c.bindsFirst,
-                            "pace": "\(c.projection.verdict)",
-                            "projectedAtReset": c.projection.projectedAtReset as Any,
-                            "timeToFullSeconds": c.projection.timeToFull as Any]
+                "weeklyScoped": l.scopedWeekly.map { sc -> [String: Any] in
+                    var o: [String: Any] = ["model": sc.model, "window": windowObj(sc.window),
+                                            "allowancePctOfWeekly": sc.allowancePctOfWeekly as Any,
+                                            "usedPctOfWeekly": sc.usedPctOfWeekly as Any]
+                    // Pace and "stops first" only for a cap still live.
+                    if let c = liveCaps.first(where: { $0.cap.model == sc.model }) {
+                        o["bindsFirst"] = c.bindsFirst
+                        o["pace"] = "\(c.projection.verdict)"
+                        o["projectedAtReset"] = c.projection.projectedAtReset as Any
+                        o["timeToFullSeconds"] = c.projection.timeToFull as Any
+                    }
+                    return o
                 },
             ]
         }

@@ -241,10 +241,14 @@ enum LimitAlerts {
                 capRisk.remove(m)
             }
         }
-        // A cap no longer reported live (its week rolled over) re-arms.
-        let live = Set(scopedCaps.map(\.cap.model))
-        capTier = capTier.filter { live.contains($0.key) }
-        capRisk.formIntersection(live)
+        // Re-arm on a new week (the caps share the weekly clock), like 2b. A cap
+        // merely missing from one reading keeps its state — clearing it then
+        // replayed the same tier on the next normal fetch. A fresh low reading
+        // lowers the tier above on its own.
+        if weekly?.expired(asOf: now) == true {
+            capTier = [:]
+            capRisk = []
+        }
         state.scopedTier = capTier.isEmpty ? nil : capTier
         state.scopedRisk = capRisk.isEmpty ? nil : capRisk.sorted()
 

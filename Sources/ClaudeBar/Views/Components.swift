@@ -738,6 +738,8 @@ struct WeeklyTrendChart: View {
     let secondsToReset: TimeInterval?
     var windowSeconds: TimeInterval = 7 * 24 * 3600
     var height: CGFloat = 46
+    /// A mid-week rescale, found on the untrimmed history by the caller.
+    var rescale: (at: Date, from: Double, to: Double)? = nil
 
     private var pts: [(t: Date, v: Double)] {
         trimToCurrentWindow(samples.compactMap { s in s.weekly.map { (t: s.at, v: $0) } })
@@ -748,10 +750,10 @@ struct WeeklyTrendChart: View {
         if pts.count >= 2 {
             UsageTrendChart(pts: pts, now: now, secondsToReset: secondsToReset,
                             windowSeconds: windowSeconds, height: height, label: "주간", showsLegend: false)
-            // Utilization only falls at a reset, so a big drop mid-week is the plan
-            // recounting the week — say so, or the line reads as usage going down.
-            if let r = PlanFitSignal.lastRescale(pts) {
-                Text("\(Fmt.shortDate(r.at)) \(Fmt.time(r.at))에 플랜이 이번 주 사용률을 다시 계산했어요(\(Int(r.from.rounded()))% → \(Int(r.to.rounded()))%). 그 앞 구간은 다른 기준이에요.")
+            // The trim starts the line at the rescale, so without this the week
+            // looks like it began there.
+            if let r = rescale {
+                Text("\(Fmt.shortDate(r.at)) \(Fmt.time(r.at))에 플랜이 이번 주 사용률을 다시 계산했어요(\(Int(r.from.rounded()))% → \(Int(r.to.rounded()))%). 그래프는 그 뒤부터예요.")
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

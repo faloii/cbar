@@ -212,13 +212,31 @@ extension UsageStore {
 
     /// True when a live limit has crossed the warning threshold — drives the
     /// menu-bar warning icon/color.
-    /// Also true when a per-model cap that runs out before the weekly limit
-    /// (Fable on Max/Ultra) crosses it — the popover and alerts already warn then,
-    /// and a calm menu bar contradicted them. A full cap still isn't `isBlocked`:
-    /// the other models keep working.
     var isOverThreshold: Bool {
-        let t = Double(warnThreshold)
-        return (maxLimitUtilization ?? 0) >= t || bindingCapRisks.contains { $0.utilization >= t }
+        (maxLimitUtilization ?? 0) >= Double(warnThreshold)
+    }
+
+    /// A per-model cap that runs out before the weekly limit (Fable on Max/Ultra)
+    /// crossed the warn threshold. Drives the menu-bar glyph and tint only — the
+    /// popover and alerts already warn then, and a calm bar contradicted them. Kept
+    /// out of `isAtLimitRisk`: a cap can sit there for days, and the fast refresh
+    /// would poll the rate-limited endpoint every minute the whole time. A full cap
+    /// still isn't `isBlocked`: the other models keep working.
+    var isCapOverThreshold: Bool {
+        bindingCapRisks.contains { $0.utilization >= Double(warnThreshold) }
+    }
+
+    /// Warning glyph/tint in the menu bar: a limit or a binding cap over threshold.
+    var showsLimitWarning: Bool { isOverThreshold || isCapOverThreshold }
+
+    /// The latest mid-week rescale of the weekly limit in the current window (see
+    /// `PlanFitSignal.lastRescale`). Read off the untrimmed history: the chart trims
+    /// at every drop, so it never sees one itself.
+    var weeklyRescale: (at: Date, from: Double, to: Double)? {
+        guard let start = liveWeekly?.resetsAt?.addingTimeInterval(-7 * 24 * 3600) else { return nil }
+        return PlanFitSignal.lastRescale(weeklyTrend.compactMap { s in
+            s.weekly.flatMap { s.at >= start ? (t: s.at, v: $0) : nil }
+        })
     }
 
     /// Risk of each per-model cap that runs out before the weekly limit.
@@ -273,9 +291,9 @@ extension UsageStore {
         case .sessionLimit: shown = sessionRisk?.tier
         case .weeklyLimit:  shown = weeklyRisk?.tier
         case .bothLimits:   shown = worst
-        default:            return isOverThreshold ? .orange : .primary
+        default:            return showsLimitWarning ? .orange : .primary
         }
-        guard let tier = isOverThreshold ? worst : shown else { return .primary }
+        guard let tier = showsLimitWarning ? worst : shown else { return .primary }
         return tier.color
     }
 }

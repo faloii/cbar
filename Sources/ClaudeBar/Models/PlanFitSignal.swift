@@ -34,12 +34,13 @@ enum PlanFitSignal {
         return nil
     }
 
-    /// A drop this large between two readings inside one bucket isn't usage going
-    /// down — utilization only falls at a reset. It's the plan rescaling the week
-    /// mid-window (seen: 82% → 36% with `resetsAt` unchanged), or a reset landing a
-    /// little off the bucket edge. Either way, readings before it are on another
-    /// scale, so the week's peak restarts from there.
+    /// A drop this large between two neighboring readings isn't usage going down —
+    /// utilization only falls at a reset or when the plan rescales the week
+    /// mid-window (seen: 82% → 36% with `resetsAt` unchanged).
     static let rescaleDrop = 20.0
+    /// A real reset lands near 0; a rescale keeps real usage (36% above). Below
+    /// this after the drop, it's read as a reset.
+    static let resetFloor = 15.0
 
     /// The latest mid-window rescale in one window's readings (oldest→newest): a
     /// drop of at least `rescaleDrop` between neighbors. Pass only the current
@@ -57,20 +58,36 @@ enum PlanFitSignal {
     /// (the weekly window is a fixed 7-day bucket, so past boundaries are that
     /// minus whole weeks); without it they fall back to "weeks ago from now".
     /// Excludes week 0 (the current, in-progress week).
+    ///
+    /// A big drop inside a bucket splits it:
+    ///  • a rescale (lands at/above `resetFloor`) — readings before it are on
+    ///    another scale, so the peak restarts there;
+    ///  • a real reset (lands near 0) — the bucket edge is off from the real week
+    ///    (fallback anchor, or a reset hour that moved). Early in the bucket, what
+    ///    came before is last week's tail → restart; late in it, what comes after
+    ///    is next week's start → stop counting.
     static func weeklyPeaks(samples: [UsageSample], now: Date, weeks: Int, resetsAt: Date? = nil) -> [Double] {
+        let week: TimeInterval = 7 * 86400
         let anchor = resetsAt.flatMap { $0 > now ? $0 : nil } ?? now
         var peaks = [Double?](repeating: nil, count: weeks)
         var last = [Double?](repeating: nil, count: weeks)
+        var closed = [Bool](repeating: false, count: weeks)
         for s in samples.sorted(by: { $0.at < $1.at }) {
             guard let u = s.weekly, s.at <= now else { continue }
-            let w = Int(anchor.timeIntervalSince(s.at) / (7 * 86400))
-            guard w >= 0, w < weeks else { continue }
+            let age = anchor.timeIntervalSince(s.at)
+            let w = Int(age / week)
+            guard w >= 0, w < weeks, !closed[w] else { continue }
+            defer { last[w] = u }
             if let prev = last[w], prev - u >= rescaleDrop {
+                let lateInBucket = age - Double(w) * week < week / 2
+                if u < resetFloor, lateInBucket {
+                    closed[w] = true
+                    continue
+                }
                 peaks[w] = u
             } else {
                 peaks[w] = max(peaks[w] ?? 0, u)
             }
-            last[w] = u
         }
         return (1..<weeks).compactMap { peaks[$0] }
     }

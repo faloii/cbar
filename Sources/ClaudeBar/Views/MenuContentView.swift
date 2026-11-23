@@ -431,7 +431,7 @@ struct MenuContentView: View {
                                 Text("\(s.model) 전용 한도: 주간 한도의 \(Int(a.rounded()))%까지 · 그중 \(Int(s.window.utilization.rounded()))% 사용\(used)")
                                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .help("\(s.model) 사용량은 이 전용 한도와 주간 전체 한도에서 함께 빠져요. 둘 중 하나가 차면 \(s.model)는 멈추고, 다른 모델은 주간 전체 한도 안에서 계속 쓸 수 있어요.")
+                                    .help("\(s.model) 사용량은 이 전용 한도와 주간 전체 한도에서 함께 빠져요. 둘 중 하나가 차면 \(s.model) 모델은 멈추고, 다른 모델은 주간 전체 한도 안에서 계속 쓸 수 있어요.")
                             }
                         }
                     }
@@ -448,7 +448,8 @@ struct MenuContentView: View {
                 }
                 if let w = weekly {
                     WeeklyTrendChart(samples: store.weeklyTrend, now: snap.generatedAt,
-                                     secondsToReset: w.resetsAt?.timeIntervalSince(snap.generatedAt))
+                                     secondsToReset: w.resetsAt?.timeIntervalSince(snap.generatedAt),
+                                     rescale: store.weeklyRescale)
                         .padding(.top, 4)
                 }
 

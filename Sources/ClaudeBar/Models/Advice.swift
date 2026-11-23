@@ -132,14 +132,15 @@ enum Advice {
             let m = c.cap.model
             let u = c.cap.window.utilization
             if u >= 100 {
+                let until = c.cap.window.resetsAt.map { "리셋(\(longDur($0.timeIntervalSince(now))) 뒤)까지" } ?? "리셋까지"
                 tips.append(AdviceTip(kind: .modelCap, level: .critical, icon: "nosign",
-                    text: "\(m) 전용 한도를 다 썼어요. 리셋(\(longDur(c.projection.secondsToReset)) 뒤)까지 \(m) 모델은 못 써요. "
+                    text: "\(m) 전용 한도를 다 썼어요. \(until) \(m) 모델은 못 써요. "
                         + "다른 모델은 주간 한도 안에서 계속 쓸 수 있어요."))
             } else {
                 let atRisk = c.projection.verdict == .atRisk
                 var text = "\(m) 전용 한도 \(Int(u.rounded()))% — 주간 한도보다 먼저 차요."
                 if atRisk { text += " 이 페이스면 약 \(longDur(c.projection.timeToFull)) 뒤 \(m) 모델만 막혀요." }
-                text += " \(m)가 꼭 필요하지 않은 작업은 다른 모델로 돌리세요."
+                text += " \(m) 모델이 꼭 필요하지 않은 작업은 다른 모델로 돌리세요."
                 tips.append(AdviceTip(kind: .modelCap, level: u >= 90 || atRisk ? .warn : .info,
                     icon: "square.stack.3d.up.slash", text: text))
             }

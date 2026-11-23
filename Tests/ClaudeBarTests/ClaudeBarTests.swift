@@ -1255,8 +1255,13 @@ final class OAuthUsageParseTests: XCTestCase {
         // Crossed 75 and 90 at once → only the higher tier, plus the pace warning.
         XCTAssertEqual(Set(run(caps)), ["cap-Fable-90", "risk-cap-Fable"])
         XCTAssertEqual(run(caps), [])   // once per episode
-        // Week rolled over (cap no longer live) → re-armed.
+        // One reading without cap data doesn't re-arm — the next normal one stays quiet.
         _ = run([])
+        XCTAssertEqual(run(caps), [])
+        // A new week (weekly window expired) re-arms.
+        _ = LimitAlerts.evaluate(session: nil, weekly: LimitWindow(utilization: 40, resetsAt: now.addingTimeInterval(-1)),
+                                 sessionProjection: nil, weeklyProjection: nil, status: nil, warnThreshold: 80,
+                                 scopedCaps: [], state: &state, now: now)
         XCTAssertNil(state.scopedTier)
         // Weekly is the tighter limit → silent, but the tier still advances.
         let loose = ScopedCapStatus.evaluate(scoped: [fableCap(util: 92, used: 46, resetsAt: reset)],
@@ -1298,6 +1303,21 @@ final class OAuthUsageParseTests: XCTestCase {
         ]
         // Reset-aligned: the 14.5-day reading is the week before, not last week.
         XCTAssertEqual(PlanFitSignal.weeklyPeaks(samples: samples, now: now, weeks: 3, resetsAt: reset), [55, 70])
+    }
+
+    func testWeeklyPeaksSurviveAResetInsideAMisalignedBucket() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86400
+        func ago(_ d: Double, _ u: Double) -> UsageSample {
+            UsageSample(at: now.addingTimeInterval(-d * day), session: nil, weekly: u)
+        }
+        // No live reset → buckets from now. Bucket 1 (7–14d ago) holds a week that
+        // peaked at 90, its real reset late in the bucket, then the next week's start.
+        let late = [ago(12, 40), ago(9, 90), ago(8.5, 2), ago(8, 10), ago(3, 20)]
+        XCTAssertEqual(PlanFitSignal.weeklyPeaks(samples: late, now: now, weeks: 2), [90])
+        // Reset early in the bucket: before it is the previous week's tail.
+        let early = [ago(13.5, 95), ago(13, 3), ago(10, 60), ago(3, 20)]
+        XCTAssertEqual(PlanFitSignal.weeklyPeaks(samples: early, now: now, weeks: 2), [60])
     }
 
     func testLastRescaleFindsTheMidWeekDrop() {

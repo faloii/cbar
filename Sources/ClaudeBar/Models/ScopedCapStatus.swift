@@ -22,12 +22,14 @@ struct ScopedCapStatus: Equatable, Identifiable {
     }
 
     static func evaluate(scoped: [ScopedWeeklyLimit], weekly: LimitWindow?, now: Date) -> [ScopedCapStatus] {
-        let weeklyUtil = weekly.flatMap { $0.expired(asOf: now) ? nil : $0.utilization } ?? 0
+        // Unknown weekly limit → nothing to compare against, so no cap "binds first".
+        let weeklyUtil = weekly.flatMap { $0.expired(asOf: now) ? nil : $0.utilization }
         return scoped.filter { !$0.window.expired(asOf: now) }.map { s in
             // Without the cap's size, compare fill levels: a cap fuller than the
             // weekly limit runs out first at any shared pace.
-            let binds = s.remainingPctOfWeekly(weeklyUtil: weeklyUtil).map { $0 < 100 - weeklyUtil }
-                ?? (s.window.utilization > weeklyUtil)
+            let binds = weeklyUtil.map { u in
+                s.remainingPctOfWeekly(weeklyUtil: u).map { $0 < 100 - u } ?? (s.window.utilization > u)
+            } ?? false
             let p = Projection.paced(util: s.window.utilization, resetsAt: s.window.resetsAt,
                                      windowSeconds: windowSeconds, now: now)
             return ScopedCapStatus(cap: s, projection: p, bindsFirst: binds)
