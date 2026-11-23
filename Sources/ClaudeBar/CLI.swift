@@ -84,8 +84,11 @@ enum CLI {
                                                            windowSeconds: 7 * 24 * 3600, now: now) }
                 limit("Session 5h", l.session5h, sp)
                 limit("Weekly 7d", l.weekly7d, wp)
-                for sc in l.scopedWeekly {
-                    limit("Weekly \(sc.model)", sc.window, nil)
+                for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now) {
+                    let sc = c.cap
+                    // Its pace only matters when it stops before the weekly limit does.
+                    limit("Weekly \(sc.model)", sc.window, c.bindsFirst ? c.projection : nil)
+                    if c.bindsFirst { line("", "runs out before the weekly limit — \(sc.model) stops first") }
                     if let a = sc.allowancePctOfWeekly {
                         line("", "cap: \(Int(a.rounded()))% of weekly"
                              + (sc.usedPctOfWeekly.map { ", used \(Int($0.rounded()))% of weekly" } ?? ""))
@@ -216,10 +219,16 @@ enum CLI {
                 "error": l.error as Any,
                 "session5h": windowObj(l.session5h),
                 "weekly7d": windowObj(l.weekly7d),
-                "weeklyScoped": l.scopedWeekly.map { sc -> [String: Any] in
-                    ["model": sc.model, "window": windowObj(sc.window),
-                     "allowancePctOfWeekly": sc.allowancePctOfWeekly as Any,
-                     "usedPctOfWeekly": sc.usedPctOfWeekly as Any]
+                "weeklyScoped": ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d,
+                                                         now: s.generatedAt).map { c -> [String: Any] in
+                    let sc = c.cap
+                    return ["model": sc.model, "window": windowObj(sc.window),
+                            "allowancePctOfWeekly": sc.allowancePctOfWeekly as Any,
+                            "usedPctOfWeekly": sc.usedPctOfWeekly as Any,
+                            "bindsFirst": c.bindsFirst,
+                            "pace": "\(c.projection.verdict)",
+                            "projectedAtReset": c.projection.projectedAtReset as Any,
+                            "timeToFullSeconds": c.projection.timeToFull as Any]
                 },
             ]
         }

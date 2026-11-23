@@ -41,6 +41,17 @@ enum PlanFitSignal {
     /// scale, so the week's peak restarts from there.
     static let rescaleDrop = 20.0
 
+    /// The latest mid-window rescale in one window's readings (oldest→newest): a
+    /// drop of at least `rescaleDrop` between neighbors. Pass only the current
+    /// window — a real reset at its start would otherwise count.
+    static func lastRescale(_ pts: [(t: Date, v: Double)]) -> (at: Date, from: Double, to: Double)? {
+        guard pts.count >= 2 else { return nil }
+        for i in stride(from: pts.count - 1, to: 0, by: -1) where pts[i - 1].v - pts[i].v >= rescaleDrop {
+            return (pts[i].t, pts[i - 1].v, pts[i].v)
+        }
+        return nil
+    }
+
     /// Buckets weekly-utilization samples into 7-day weeks and takes each week's
     /// peak. With the live `resetsAt`, the buckets end on the real reset boundaries
     /// (the weekly window is a fixed 7-day bucket, so past boundaries are that

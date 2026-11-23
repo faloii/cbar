@@ -1300,6 +1300,18 @@ final class OAuthUsageParseTests: XCTestCase {
         XCTAssertEqual(PlanFitSignal.weeklyPeaks(samples: samples, now: now, weeks: 3, resetsAt: reset), [55, 70])
     }
 
+    func testLastRescaleFindsTheMidWeekDrop() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let pts: [(t: Date, v: Double)] = [(t0, 70), (t0.addingTimeInterval(3600), 82),
+                                           (t0.addingTimeInterval(7200), 36), (t0.addingTimeInterval(9000), 41)]
+        let r = PlanFitSignal.lastRescale(pts)
+        XCTAssertEqual(r?.at, t0.addingTimeInterval(7200))
+        XCTAssertEqual(r?.from, 82)
+        XCTAssertEqual(r?.to, 36)
+        // Ordinary noise (a point or two down) isn't a rescale.
+        XCTAssertNil(PlanFitSignal.lastRescale([(t0, 40), (t0.addingTimeInterval(60), 39)]))
+    }
+
     func testFractionClampsAtFull() {
         let w = LimitWindow(utilization: 130, resetsAt: nil)
         XCTAssertEqual(w.fraction, 1.0, accuracy: 0.0001)

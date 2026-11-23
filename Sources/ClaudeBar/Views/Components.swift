@@ -748,6 +748,13 @@ struct WeeklyTrendChart: View {
         if pts.count >= 2 {
             UsageTrendChart(pts: pts, now: now, secondsToReset: secondsToReset,
                             windowSeconds: windowSeconds, height: height, label: "주간", showsLegend: false)
+            // Utilization only falls at a reset, so a big drop mid-week is the plan
+            // recounting the week — say so, or the line reads as usage going down.
+            if let r = PlanFitSignal.lastRescale(pts) {
+                Text("\(Fmt.shortDate(r.at)) \(Fmt.time(r.at))에 플랜이 이번 주 사용률을 다시 계산했어요(\(Int(r.from.rounded()))% → \(Int(r.to.rounded()))%). 그 앞 구간은 다른 기준이에요.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             Text("주간 추이 측정 중… (데이터가 더 쌓이면 표시)")
                 .font(.caption2).foregroundStyle(.secondary)

@@ -212,8 +212,18 @@ extension UsageStore {
 
     /// True when a live limit has crossed the warning threshold — drives the
     /// menu-bar warning icon/color.
+    /// Also true when a per-model cap that runs out before the weekly limit
+    /// (Fable on Max/Ultra) crosses it — the popover and alerts already warn then,
+    /// and a calm menu bar contradicted them. A full cap still isn't `isBlocked`:
+    /// the other models keep working.
     var isOverThreshold: Bool {
-        (maxLimitUtilization ?? 0) >= Double(warnThreshold)
+        let t = Double(warnThreshold)
+        return (maxLimitUtilization ?? 0) >= t || bindingCapRisks.contains { $0.utilization >= t }
+    }
+
+    /// Risk of each per-model cap that runs out before the weekly limit.
+    var bindingCapRisks: [WindowRisk] {
+        scopedCapStatus.filter(\.bindsFirst).map(\.risk)
     }
 
     /// True when you're currently rate-limited: a `rejected` status or a window at
@@ -257,7 +267,7 @@ extension UsageStore {
     /// the weekly window raised.
     var barColor: Color {
         if isBlocked { return .red }
-        let worst = [sessionRisk?.tier, weeklyRisk?.tier].compactMap { $0 }.max()
+        let worst = ([sessionRisk?.tier, weeklyRisk?.tier].compactMap { $0 } + bindingCapRisks.map(\.tier)).max()
         let shown: RiskTier?
         switch barMetric {
         case .sessionLimit: shown = sessionRisk?.tier
