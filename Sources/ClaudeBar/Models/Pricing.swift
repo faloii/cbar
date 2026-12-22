@@ -53,7 +53,8 @@ enum Pricing {
     // Matched by substring of the model id, FIRST match wins — so a specific
     // version must precede its family catch-all ("opus-5-5" before "opus").
     // Prices as of 2026-11, checked against platform.claude.com/docs/en/about-claude/pricing
-    // on 2026-11-23. These also drive the limit-share estimate: measured on
+    // on 2026-11-23 (the 5.6 models: Anthropic's API reference dated 2026-12-10).
+    // A new version needs a row here AND in `verifiedVersions`. These also drive the limit-share estimate: measured on
     // 4 weeks of this machine's logs, cost at these prices tracks the plan's
     // utilization (R² 0.91) far better than raw tokens (0.71) — models and cache
     // reads draw on the limit at very different rates per token.
@@ -61,8 +62,10 @@ enum Pricing {
         ("fable-5-2",  ModelPrice(input: 8,    output: 40,   cacheRead: 0.20)),
         ("fable-5-1",  ModelPrice(input: 10,   output: 50,   cacheRead: 0.25)),
         ("fable",      ModelPrice(input: 10,   output: 50,   cacheRead: 1.00)),   // Fable 5
+        ("opus-5-6",   ModelPrice(input: 4,    output: 20,   cacheRead: 0.20)),
         ("opus-5-5",   ModelPrice(input: 4,    output: 20,   cacheRead: 0.20)),
         ("opus",       ModelPrice(input: 5,    output: 25,   cacheRead: 0.50)),   // Opus 5 / 4.8 / 4.7 / 4.6
+        ("sonnet-5-6", ModelPrice(input: 2,    output: 10,   cacheRead: 0.10)),
         ("sonnet-5-5", ModelPrice(input: 2,    output: 10,   cacheRead: 0.10)),
         ("sonnet-5",   ModelPrice(input: 2,    output: 10,   cacheRead: 0.20)),
         ("sonnet",     ModelPrice(input: 3,    output: 15,   cacheRead: 0.30)),   // Sonnet 4.6
@@ -90,13 +93,26 @@ enum Pricing {
         return overrides["default"] ?? fallback
     }
 
-    /// False when neither the table nor an override names this model, so its cost
-    /// is the `fallback` guess — surfaced in the UI so a new model can't silently
-    /// skew every estimate (stale prices are how per-model burn drifted before).
+    /// Exact versions whose price was checked. The family catch-alls above still
+    /// price anything newer, but only as a guess: Opus 5.6 matched "opus" and was
+    /// billed at Opus 5's rates with no warning.
+    static let verifiedVersions: Set<String> = [
+        "fable-5-2", "fable-5-1", "fable-5",
+        "opus-5-6", "opus-5-5", "opus-5", "opus-4-8", "opus-4-7", "opus-4-6",
+        "sonnet-5-6", "sonnet-5-5", "sonnet-5", "sonnet-4-6",
+        "haiku-5-5", "haiku-4-5",
+    ]
+
+    /// False when this exact version's price wasn't checked and no override names
+    /// it, so its cost is a guess (its family's rate, or `fallback`) — surfaced in
+    /// the UI so a new model can't silently skew every estimate.
     static func isKnown(_ model: String) -> Bool {
         let m = model.lowercased()
-        return defaults.contains { m.contains($0.match) }
-            || overrides.keys.contains { $0 != "default" && m.contains($0) }
+        if overrides.keys.contains(where: { $0 != "default" && m.contains($0) }) { return true }
+        // Family + version, without a snapshot date: "claude-haiku-4-5-20251001" → "haiku-4-5".
+        guard let r = m.range(of: #"(fable|opus|sonnet|haiku)-\d+(-\d{1,2})?(?!\d)"#,
+                              options: .regularExpression) else { return false }
+        return verifiedVersions.contains(String(m[r]))
     }
 
     static func cost(for tokens: TokenCounts, model: String, hourCache: Bool = false) -> Double {

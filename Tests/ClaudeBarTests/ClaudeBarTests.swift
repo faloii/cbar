@@ -102,6 +102,23 @@ final class PricingTests: XCTestCase {
         XCTAssertTrue(Pricing.isKnown("claude-fable-5-2"))
         XCTAssertTrue(Pricing.isKnown("claude-haiku-4-5-20251001"))
         XCTAssertFalse(Pricing.isKnown("claude-gizmo-9"))
+        // The 5.6 models cost what the 5.5 ones do, not the family catch-all.
+        for (new, old) in [("claude-opus-5-6", "claude-opus-5-5"), ("claude-sonnet-5-6", "claude-sonnet-5-5")] {
+            let n = Pricing.price(for: new), o = Pricing.price(for: old)
+            XCTAssertEqual([n.input, n.output, n.cacheWrite, n.cacheRead], [o.input, o.output, o.cacheWrite, o.cacheRead])
+        }
+        XCTAssertTrue(Pricing.isKnown("claude-opus-5-6[1m]"))
+        XCTAssertTrue(Pricing.isKnown("claude-opus-5"))
+        // A version newer than the table is priced by family, but flagged as a guess.
+        XCTAssertFalse(Pricing.isKnown("claude-opus-5-7"))
+        XCTAssertFalse(Pricing.isKnown("claude-sonnet-6"))
+        // Every version called verified has a matching row, and every versioned row is verified.
+        for v in Pricing.verifiedVersions {
+            XCTAssertTrue(Pricing.defaults.contains { v.contains($0.match) }, v)
+        }
+        for d in Pricing.defaults where d.match.contains("-") {
+            XCTAssertTrue(Pricing.isKnown("claude-" + d.match), d.match)
+        }
     }
 
     func testHaikuLongPromptTierAppliesPerRequest() {
@@ -900,7 +917,7 @@ final class AdviceTests: XCTestCase {
         let tips = Advice.compute(session: p, weekly: nil, sessionUtil: 80, weeklyUtil: nil,
                                   models: [fable], warnThreshold: 80, now: now)
         let text = tips.first { $0.kind == .sessionPacing }?.text ?? ""
-        XCTAssertTrue(text.contains("Fable 5.2 대신 Opus 5.5로"), text)
+        XCTAssertTrue(text.contains("Fable 5.2 대신 Opus 5.6로"), text)
 
         // Heavy turns justify the tier → no model lever.
         let heavy = ModelWindowUsage(model: "Fable 5.2", tokens: TokenCounts(output: 10_000),
@@ -967,7 +984,7 @@ final class AdviceTests: XCTestCase {
         let tips = Advice.compute(session: nil, weekly: wk, sessionUtil: nil, weeklyUtil: 85,
                                   models: [fable], warnThreshold: 80, now: now)
         let text = tips.first { $0.kind == .weeklyDefer }?.text ?? ""
-        XCTAssertTrue(text.contains("Fable 5.2 대신 Opus 5.5로"), text)
+        XCTAssertTrue(text.contains("Fable 5.2 대신 Opus 5.6로"), text)
     }
 
     func testWeeklyDeferNamesDominantProject() {
@@ -1521,7 +1538,7 @@ final class ModelRecapTests: XCTestCase {
             ModelWindowUsage(model: "claude-opus-5-5", tokens: tokens, cost: opusCost, requests: 5)
         ])
         XCTAssertEqual(v?.intensity, .light)
-        XCTAssertEqual(v?.downshiftTo, "Sonnet 5.5")
+        XCTAssertEqual(v?.downshiftTo, "Sonnet 5.6")
         XCTAssertEqual(v?.downshiftSaving ?? 0, 0.5, accuracy: 0.001)  // Sonnet 5.5 = 1/2 of Opus 5.5
         XCTAssertEqual(v?.outputPerTurn, 80)
     }
@@ -1535,7 +1552,7 @@ final class ModelRecapTests: XCTestCase {
             ModelWindowUsage(model: "Fable 5.2", tokens: tokens, cost: fableCost, requests: 5)
         ])
         XCTAssertEqual(v?.isTopTier, true)
-        XCTAssertEqual(v?.downshiftTo, "Opus 5.5")
+        XCTAssertEqual(v?.downshiftTo, "Opus 5.6")
         XCTAssertEqual(v?.downshiftSaving ?? 0, 0.008 / 0.036, accuracy: 0.001)
     }
 
@@ -1561,7 +1578,7 @@ final class ModelRecapTests: XCTestCase {
             ModelWindowUsage(model: "claude-opus-4-8", tokens: tokens, cost: Pricing.cost(for: tokens, model: "opus"), requests: 5)
         ])
         XCTAssertEqual(v?.intensity, .moderate)
-        XCTAssertEqual(v?.downshiftTo, "Sonnet 5.5")
+        XCTAssertEqual(v?.downshiftTo, "Sonnet 5.6")
     }
 
     func testPicksDominantModelByCost() {

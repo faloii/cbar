@@ -134,7 +134,7 @@ struct SettingsView: View {
 
                 Toggle("가벼운 대화인데 상위 모델이면 모델 전환 제안", isOn: $store.notifyModelDownshift)
                     .disabled(!store.enableLiveLimits)
-                Text("5시간 창의 주력 모델이 Fable이나 Opus인데 최근 턴들의 출력이 가벼워 보이면, 한 단계 낮은 모델(Fable → Opus 5.5 → Sonnet 5.5)로 바꿔도 될 것 같다고 한 번 알려줍니다. 사용률은 정가 비용에 비례하므로 비용과 한도 소모가 함께 줄어요. 기본은 꺼져 있습니다.")
+                Text("5시간 창의 주력 모델이 Fable이나 Opus인데 최근 턴들의 출력이 가벼워 보이면, 한 단계 낮은 모델(Fable → Opus 5.6 → Sonnet 5.6)로 바꿔도 될 것 같다고 한 번 알려줍니다. 사용률은 정가 비용에 비례하므로 비용과 한도 소모가 함께 줄어요. 기본은 꺼져 있습니다.")
                     .font(.caption).foregroundStyle(.secondary)
 
                 Text("한도 위험 알림만 소리가 나요. 코칭성 알림(모델 제안)은 소리 없는 배너로, 주간 리캡은 알림 센터에만 조용히 쌓여요. 한도 관련 알림은 배너에서 바로 '2시간 조용히'를, '한도 풀렸어요' 알림은 '지금 이어가기'를 눌러 팝오버를 안 열어도 대응할 수 있어요.")

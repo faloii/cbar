@@ -26,10 +26,10 @@ enum ModelRecap {
     }
 
     /// One step down from each pricey family, first match wins. Each step roughly
-    /// halves the per-token price (Fable 5.2 $8 → Opus 5.5 $4 → Sonnet 5.5 $2 input).
+    /// halves the per-token price (Fable 5.2 $8 → Opus 5.6 $4 → Sonnet 5.6 $2 input).
     static let downshifts: [(match: String, to: String, modelId: String)] = [
-        ("fable", "Opus 5.5", "claude-opus-5-5"),
-        ("opus", "Sonnet 5.5", "claude-sonnet-5-5"),
+        ("fable", "Opus 5.6", "claude-opus-5-6"),
+        ("opus", "Sonnet 5.6", "claude-sonnet-5-6"),
     ]
 
     /// Fable or Opus — a tier with a cheaper step down.

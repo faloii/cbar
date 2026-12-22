@@ -61,7 +61,7 @@ Plus an **optional live fetch** of your real plan limits (see
   how many turns of each top model the remaining limit covers, the same two figures for the
   weekly limit (read off the live weekly window; a capped model is priced from its own
   reported use and only counts what's left of its cap), and a warning when the session ratio
-  drifts far from its usual value or a model isn't in the price table.
+  drifts far from its usual value or a model's exact version isn't in the price table.
 - **Today** — tokens, estimated cost, request count, sessions, and tool calls (computed
   live from the session logs; Claude Code's zero-usage `<synthetic>` placeholder turns
   don't count).
@@ -74,7 +74,7 @@ Plus an **optional live fetch** of your real plan limits (see
   mostly re-reading old turns) and, opt-in, nudges you once when the conversation you're
   *currently* in crosses that line.
 - **Model downshift nudge** (opt-in) — when Fable or Opus is doing light work in the
-  current 5h window, suggests the next tier down (Fable → Opus 5.5 → Sonnet 5.5). Each step
+  current 5h window, suggests the next tier down (Fable → Opus 5.6 → Sonnet 5.6). Each step
   roughly halves the price — and the limit drawn per turn, since utilization tracks cost.
 - **Quiet coach delivery** — only real limit danger makes a sound; coaching nudges are
   silent banners, and the weekly recap goes straight to Notification Center. Notification
@@ -243,7 +243,7 @@ another machine, that usage isn't included in those numbers.
 ## Pricing
 
 Cost figures use built-in public list prices per model version (e.g. Fable 5.2 $8/$40,
-Opus 5.5 $4/$20, Sonnet 5.5 $2/$10 per 1M input/output tokens, as of 2026-11). Cache writes
+Opus 5.6 $4/$20, Sonnet 5.6 $2/$10 per 1M input/output tokens, as of 2026-12). Cache writes
 are 1.25× input for the 5-minute TTL and 2× for the 1-hour TTL.
 
 These prices also drive the limit estimates. Fitting four weeks of weekly-utilization

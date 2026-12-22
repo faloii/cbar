@@ -11,7 +11,7 @@ struct ModelTier {
         let m = model.lowercased()
         if m.contains("fable") {
             return ModelTier(short: "최고 성능", useFor: "가장 어려운 추론·긴 작업",
-                blurb: "가장 성능이 높은 모델 — 어렵고 오래 걸리는 작업에 강합니다. 대신 단가가 가장 높아(Opus 5.5의 약 2배) 한도도 가장 빨리 씁니다.")
+                blurb: "가장 성능이 높은 모델 — 어렵고 오래 걸리는 작업에 강합니다. 대신 단가가 가장 높아(Opus 5.6의 약 2배) 한도도 가장 빨리 씁니다.")
         }
         if m.contains("opus") {
             return ModelTier(short: "고성능", useFor: "어려운 코딩·설계·디버깅",

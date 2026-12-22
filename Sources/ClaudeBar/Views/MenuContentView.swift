@@ -696,7 +696,7 @@ struct MenuContentView: View {
                 .help("이번 주간 창(리셋 7일 전부터)에서 이 Mac 로그의 정가 기준 비용 ÷ 주간 사용률. 턴 수는 남은 주간 한도를 전부 그 모델로 쓴다고 가정한 비교용 값이에요.")
         }
         if !snap.unpricedModels.isEmpty {
-            Label("단가표에 없는 모델: \(snap.unpricedModels.joined(separator: ", ")) — 비용·한도 추정이 부정확해요. ~/.claudebar/pricing.json에 단가를 넣을 수 있어요.",
+            Label("단가를 확인하지 못한 모델: \(snap.unpricedModels.joined(separator: ", ")). 추정 단가로 계산해서 비용·한도 값이 부정확할 수 있어요. ~/.claudebar/pricing.json에 단가를 넣을 수 있어요.",
                   systemImage: "exclamationmark.triangle")
                 .font(.caption2).foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
