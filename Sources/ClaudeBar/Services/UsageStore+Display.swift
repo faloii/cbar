@@ -180,7 +180,13 @@ extension UsageStore {
         guard let w = liveWeekly, let reset = w.resetsAt,
               let snapReset = snapshot.weeklyWindowResetAt, LimitCalibration.sameWindow(reset, snapReset)
         else { return nil }
-        return LimitCalibration.dollarsPerPercent(windowCost: snapshot.weeklyWindowCost, util: w.utilization)
+        return LimitCalibration.dollarsPerPercent(windowCost: snapshot.weeklyWindowCost,
+                                                  util: w.utilization + weeklyCreditedPct)
+    }
+
+    /// Weekly % handed back mid-window this week — see `PlanFitSignal.creditedPct`.
+    var weeklyCreditedPct: Double {
+        liveWeekly?.resetsAt.map { PlanFitSignal.creditedPct(samples: weeklyTrend, resetsAt: $0) } ?? 0
     }
 
     /// Per-model weekly caps whose window is still live (Fable on Max/Ultra).
@@ -200,7 +206,7 @@ extension UsageStore {
     var weeklyModelTurnsLeft: [WeeklyModelTurns.Row] {
         guard let u = liveWeekly?.utilization, weeklyDollarsPerPercent != nil else { return [] }
         return WeeklyModelTurns.compute(window: snapshot.weeklyWindowByModel, weeklyUtil: u,
-                                        scoped: liveScopedWeekly)
+                                        scoped: liveScopedWeekly, credited: weeklyCreditedPct)
     }
 
     /// Highest of the live session/weekly utilizations, or nil if unavailable.

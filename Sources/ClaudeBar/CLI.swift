@@ -205,11 +205,13 @@ enum CLI {
         }
         if let w = limits?.weekly7d, let reset = w.resetsAt, let snapReset = s.weeklyWindowResetAt,
            LimitCalibration.sameWindow(reset, snapReset),
-           let d = LimitCalibration.dollarsPerPercent(windowCost: s.weeklyWindowCost, util: w.utilization) {
+           case let credited = PlanFitSignal.creditedPct(samples: WeeklyHistory.load(), resetsAt: reset),
+           let d = LimitCalibration.dollarsPerPercent(windowCost: s.weeklyWindowCost, util: w.utilization + credited) {
             obj["weeklyDollarsPerPercent"] = d
             let scoped = (limits?.scopedWeekly ?? []).filter { !$0.window.expired(asOf: s.generatedAt) }
             obj["weeklyTurnsLeft"] = WeeklyModelTurns.compute(window: s.weeklyWindowByModel,
-                                                              weeklyUtil: w.utilization, scoped: scoped)
+                                                              weeklyUtil: w.utilization, scoped: scoped,
+                                                              credited: credited)
                 .map { ["model": $0.model, "turns": $0.turns, "capped": $0.capped] as [String: Any] }
         }
         if let l = limits {

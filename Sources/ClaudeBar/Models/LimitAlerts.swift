@@ -70,6 +70,10 @@ enum LimitAlerts {
     /// paced projection can say "full before reset" while that's still 5 days off —
     /// "곧 소진" then is noise, and the weekly tier alerts already cover the level.
     static let weeklyRiskHorizon: TimeInterval = 48 * 3600
+    /// Filling up this close to the reset barely blocks you, so the early session
+    /// heads-up stays quiet (seen: "3h 27m 뒤 소진" with the reset 5 min after that).
+    /// The imminent warning still fires.
+    static let minBlockedForHeadsUp: TimeInterval = 15 * 60
     /// Minimum gap before the same alert id may fire again. The re-arm margin
     /// absorbs most burn-rate noise, but a projection flipping between the burst and
     /// paced estimate can still re-arm within minutes (seen: risk-weekly 3× in 1h).
@@ -153,7 +157,7 @@ enum LimitAlerts {
                     out.append(LimitAlert(id: "block-imminent", title: "세션 한도 곧 막힘",
                         body: "이 속도면 약 \(countdown(ttf)) 뒤 막혀요. 지금 마무리하거나 속도를 늦추세요(/compact도 도움)."))
                 }
-            } else if !state.sessionRisk {
+            } else if !state.sessionRisk, (p.blockedBy ?? .infinity) >= minBlockedForHeadsUp {
                 state.sessionRisk = true
                 out.append(LimitAlert(id: "risk-session", title: "세션 한도 곧 소진",
                     body: "이 속도면 약 \(countdown(ttf)) 뒤 세션 한도가 찹니다. 잠깐 쉬거나 천천히 쓰세요.",

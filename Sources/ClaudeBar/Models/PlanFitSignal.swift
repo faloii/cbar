@@ -53,6 +53,20 @@ enum PlanFitSignal {
         return nil
     }
 
+    /// Weekly % handed back by mid-window rescales in the window ending at `resetsAt`.
+    /// The $ per 1% held steady across one (measured: $11.2 before 96% → 46%, $14.1
+    /// after), so it's use credited back, not a bigger limit: the window's whole cost
+    /// was spent on the live % PLUS this.
+    static func creditedPct(samples: [UsageSample], resetsAt: Date) -> Double {
+        let start = resetsAt.addingTimeInterval(-7 * 86400)
+        let vals = samples.filter { $0.at >= start && $0.at < resetsAt }
+            .sorted { $0.at < $1.at }.compactMap(\.weekly)
+        // A drop to near 0 is the real reset showing up late, not a credit.
+        return zip(vals, vals.dropFirst())
+            .filter { $0 - $1 >= rescaleDrop && $1 >= resetFloor }
+            .reduce(0) { $0 + $1.0 - $1.1 }
+    }
+
     /// Buckets weekly-utilization samples into 7-day weeks and takes each week's
     /// peak. With the live `resetsAt`, the buckets end on the real reset boundaries
     /// (the weekly window is a fixed 7-day bucket, so past boundaries are that

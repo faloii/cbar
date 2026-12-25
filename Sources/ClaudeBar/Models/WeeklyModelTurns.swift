@@ -19,7 +19,11 @@ enum WeeklyModelTurns {
     /// Reported % below this is mostly integer rounding — don't split on it.
     static let minSplitPct = 2.0
 
+    /// `credited`: weekly % a mid-week rescale handed back (`PlanFitSignal.creditedPct`).
+    /// The window's cost covers it too. How much of it was each capped model's isn't
+    /// reported, so with a credit every model is priced at the one blended rate.
     static func compute(window: [ModelWindowUsage], weeklyUtil: Double, scoped: [ScopedWeeklyLimit],
+                        credited: Double = 0,
                         limit: Int = 2, minRequests: Int = 3) -> [Row] {
         let left = 100 - weeklyUtil
         let totalCost = window.reduce(0) { $0 + $1.cost }
@@ -28,7 +32,7 @@ enum WeeklyModelTurns {
         // $ per 1% of weekly: per cap from its reported use, then the rest.
         var capRate: [String: Double] = [:]
         var cappedCost = 0.0, cappedPct = 0.0
-        for s in scoped {
+        for s in scoped where credited <= 0 {
             guard let used = s.usedPctOfWeekly, used >= minSplitPct else { continue }
             let cost = window.filter { s.covers($0.model) }.reduce(0) { $0 + $1.cost }
             guard cost > 0 else { continue }
@@ -37,9 +41,9 @@ enum WeeklyModelTurns {
             cappedPct += used
         }
         let restPct = weeklyUtil - cappedPct
-        let restRate = restPct >= minSplitPct && totalCost - cappedCost > 0
+        let restRate = credited <= 0 && restPct >= minSplitPct && totalCost - cappedCost > 0
             ? (totalCost - cappedCost) / restPct
-            : totalCost / weeklyUtil
+            : totalCost / (weeklyUtil + credited)
 
         return window
             .filter { $0.requests >= minRequests && $0.cost > 0 }

@@ -636,6 +636,26 @@ final class ModelBurnTests: XCTestCase {
         let plain = WeeklyModelTurns.compute(window: window, weeklyUtil: 40, scoped: [])
         XCTAssertEqual(plain.first { $0.model == "Fable 5.2" }?.turns, 616)   // 60 × 20.55 / 2
         XCTAssertEqual(plain.first { $0.model == "Fable 5.2" }?.capped, false)
+
+        // A rescale handed 20% back: the $822 bought 60%, not 40% → $13.70/% for
+        // everyone (the cap's own use isn't split), and Fable's cap still limits it.
+        let after = WeeklyModelTurns.compute(window: window, weeklyUtil: 40, scoped: [fable], credited: 20)
+        XCTAssertEqual(Double(after.first { $0.model == "Opus 5.5" }?.turns ?? 0), 822, accuracy: 1)    // 60 × 13.70 / 1
+        XCTAssertEqual(after.first { $0.model == "Fable 5.2" }?.turns, 301)   // 44 × 13.70 / 2
+        XCTAssertEqual(after.first { $0.model == "Fable 5.2" }?.capped, true)
+    }
+
+    func testCreditedPctCountsOnlyMidWindowRescales() {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        func s(_ h: Double, _ v: Double?) -> UsageSample {   // h hours into the window
+            UsageSample(at: reset.addingTimeInterval(-7 * 86400 + h * 3600), session: nil, weekly: v)
+        }
+        // Last week's 97% and the reset after it don't count; 96 → 46 does; a small dip doesn't.
+        let week = [s(-1, 97), s(1, 0), s(50, 96), s(51, nil), s(52, 46), s(60, 60), s(61, 58)]
+        XCTAssertEqual(PlanFitSignal.creditedPct(samples: week, resetsAt: reset), 50)
+        // The old reading lingering just past the boundary is the reset, not a credit.
+        XCTAssertEqual(PlanFitSignal.creditedPct(samples: [s(0.01, 97), s(1, 0), s(9, 12)], resetsAt: reset), 0)
+        XCTAssertEqual(PlanFitSignal.creditedPct(samples: [], resetsAt: reset), 0)
     }
 
     func testCostBasisChangesShareAndMultiplier() {
@@ -1656,6 +1676,19 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertFalse(out.contains { $0.id == "limit-session" })
         // Fires once per episode.
         XCTAssertFalse(eval(session: win(62), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
+    }
+
+    func testSessionHeadsUpSkipsABlockOfAFewMinutes() {
+        var s = LimitAlertState()
+        // Full 5 min before the reset → quiet; 20 min before → heads-up.
+        let brief = Projection(ratePerHour: 20, timeToFull: 7200, secondsToReset: 7500, verdict: .atRisk)
+        XCTAssertFalse(eval(session: win(60), sp: brief, state: &s).contains { $0.id == "risk-session" })
+        let longer = Projection(ratePerHour: 22, timeToFull: 6300, secondsToReset: 7500, verdict: .atRisk)
+        XCTAssertTrue(eval(session: win(60), sp: longer, state: &s).contains { $0.id == "risk-session" })
+        // The imminent warning isn't held back.
+        var s2 = LimitAlertState()
+        let now = Projection(ratePerHour: 40, timeToFull: 600, secondsToReset: 900, verdict: .atRisk)
+        XCTAssertTrue(eval(session: win(90), sp: now, state: &s2).contains { $0.id == "block-imminent" })
     }
 
     func testImminentBlockWithinLeadTime() {

@@ -60,7 +60,8 @@ Plus an **optional live fetch** of your real plan limits (see
   tokens** (new work, no cache reads). Below the rows: "1% ≈ $X" read off the live window,
   how many turns of each top model the remaining limit covers, the same two figures for the
   weekly limit (read off the live weekly window; a capped model is priced from its own
-  reported use and only counts what's left of its cap), and a warning when the session ratio
+  reported use and only counts what's left of its cap; % handed back by a mid-week rescale is
+  added back first), and a warning when the session ratio
   drifts far from its usual value or a model's exact version isn't in the price table.
 - **Today** — tokens, estimated cost, request count, sessions, and tool calls (computed
   live from the session logs; Claude Code's zero-usage `<synthetic>` placeholder turns
