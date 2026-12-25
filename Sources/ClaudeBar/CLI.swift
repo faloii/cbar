@@ -80,8 +80,11 @@ enum CLI {
             }
             if l.hasData {
                 let sp = Projection.compute(points: UsageHistory.sessionPoints(), resetsAt: l.session5h?.resetsAt, now: now)
+                let credited = l.weekly7d?.resetsAt.map {
+                    PlanFitSignal.creditedPct(samples: WeeklyHistory.load(), resetsAt: $0)
+                } ?? 0
                 let wp = l.weekly7d.map { Projection.paced(util: $0.utilization, resetsAt: $0.resetsAt,
-                                                           windowSeconds: 7 * 24 * 3600, now: now) }
+                                                           windowSeconds: 7 * 24 * 3600, now: now, credited: credited) }
                 limit("Session 5h", l.session5h, sp)
                 limit("Weekly 7d", l.weekly7d, wp)
                 for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now) {

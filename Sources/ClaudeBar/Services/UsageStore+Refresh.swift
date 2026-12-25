@@ -183,7 +183,8 @@ extension UsageStore {
             let weeklyPoints = samples.compactMap { s in s.weekly.map { (s.at, $0) } }
             weeklyProjection = Projection.combinedWeekly(points: weeklyPoints, util: w.utilization,
                                                           resetsAt: w.resetsAt,
-                                                          windowSeconds: 7 * 24 * 3600, now: now)
+                                                          windowSeconds: 7 * 24 * 3600, now: now,
+                                                          credited: weeklyCreditedPct)
             let midnight = Calendar.current.startOfDay(for: now)
             // Baseline from the 8-day WeeklyHistory, not the ~12h UsageHistory ring
             // buffer — by afternoon that buffer has evicted every pre-midnight sample

@@ -645,6 +645,19 @@ final class ModelBurnTests: XCTestCase {
         XCTAssertEqual(after.first { $0.model == "Fable 5.2" }?.capped, true)
     }
 
+    func testWeeklyPaceCountsUseHandedBackByARescale() {
+        // 4 days in at 40%, after a rescale handed 50% back: 90% burned in 96h, so the
+        // remaining 60% lasts 64h, not the 72h to the reset. Without the credit it reads safe.
+        let now = Date(timeIntervalSince1970: 1_800_000_000), week = 7.0 * 86400
+        let reset = now.addingTimeInterval(3 * 86400)
+        XCTAssertEqual(Projection.paced(util: 40, resetsAt: reset, windowSeconds: week, now: now).verdict, .safe)
+        let p = Projection.combinedWeekly(points: [], util: 40, resetsAt: reset, windowSeconds: week,
+                                          now: now, credited: 50)
+        XCTAssertEqual(p.verdict, .atRisk)
+        XCTAssertEqual((p.timeToFull ?? 0) / 3600, 64, accuracy: 0.01)
+        XCTAssertEqual(p.projectedAtReset ?? 0, 107.5, accuracy: 0.01)
+    }
+
     func testCreditedPctCountsOnlyMidWindowRescales() {
         let reset = Date(timeIntervalSince1970: 1_800_000_000)
         func s(_ h: Double, _ v: Double?) -> UsageSample {   // h hours into the window

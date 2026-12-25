@@ -145,7 +145,11 @@ struct Projection: Equatable {
     /// average rate since the window started — not a short burst — so a momentary
     /// spike doesn't extrapolate to an absurd "runs out in 12h" for a barely-used week.
     /// `windowSeconds` is the bucket length (7d for weekly); reset marks the bucket end.
-    static func paced(util: Double, resetsAt: Date?, windowSeconds: TimeInterval, now: Date) -> Projection {
+    /// `credited`: % a mid-window rescale handed back (`PlanFitSignal.creditedPct`).
+    /// It was burned in the elapsed time too, so it counts toward the rate — but not
+    /// toward what's used now.
+    static func paced(util: Double, resetsAt: Date?, windowSeconds: TimeInterval, now: Date,
+                      credited: Double = 0) -> Projection {
         guard let reset = resetsAt else { return .measuring }
         let secondsToReset = reset.timeIntervalSince(now)
         let elapsed = windowSeconds - secondsToReset
@@ -155,7 +159,7 @@ struct Projection: Equatable {
         guard elapsed >= pacedMinElapsed else {   // too early in the bucket to judge a pace
             return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .safe)
         }
-        let ratePerHour = util / (elapsed / 3600)
+        let ratePerHour = (util + credited) / (elapsed / 3600)
         let timeToFull = ratePerHour > 0 ? (max(0, 100 - util) / ratePerHour) * 3600 : nil
         var verdict: PaceVerdict = .safe
         if let f = timeToFull, secondsToReset > 0, f < secondsToReset { verdict = .atRisk }
@@ -220,8 +224,9 @@ struct Projection: Equatable {
     /// noise `paced` exists to ignore — doing so fired "주간 한도 곧 소진" on every
     /// focused stretch, then re-armed the moment it ended.
     static func combinedWeekly(points: [(Date, Double)], util: Double, resetsAt: Date?,
-                               windowSeconds: TimeInterval, now: Date) -> Projection {
-        let paced = Projection.paced(util: util, resetsAt: resetsAt, windowSeconds: windowSeconds, now: now)
+                               windowSeconds: TimeInterval, now: Date, credited: Double = 0) -> Projection {
+        let paced = Projection.paced(util: util, resetsAt: resetsAt, windowSeconds: windowSeconds, now: now,
+                                     credited: credited)
         let burst = Projection.compute(points: points, resetsAt: resetsAt, now: now)
         guard burst.verdict == .atRisk, let bf = burst.timeToFull,
               recentRise(points: points, now: now) >= burstMinRise else { return paced }
