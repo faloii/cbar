@@ -130,7 +130,7 @@ struct MenuContentView: View {
             .buttonStyle(.plain)
             .help(snoozeHelp)
             .accessibilityLabel(store.isSnoozed ? "조용히 모드 해제" : "2시간 조용히")
-            Button { store.refresh() } label: {
+            Button { store.refresh(force: true) } label: {
                 // A native spinner while refreshing, not a repeatForever rotationEffect:
                 // that animation doesn't reliably stop when isRefreshing flips back,
                 // and could leave the glyph stuck invisible in an empty circle.

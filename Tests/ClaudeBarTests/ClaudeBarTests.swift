@@ -1354,6 +1354,15 @@ final class OAuthUsageParseTests: XCTestCase {
         XCTAssertEqual(w.fraction, 1.0, accuracy: 0.0001)
     }
 
+    /// Only failures that never reached the server skip the backoff.
+    func testOfflineErrorsAreNotEndpointFailures() {
+        XCTAssertTrue(OAuthUsageClient.isOffline(URLError(.notConnectedToInternet)))
+        XCTAssertTrue(OAuthUsageClient.isOffline(URLError(.networkConnectionLost)))
+        XCTAssertFalse(OAuthUsageClient.isOffline(URLError(.timedOut)))
+        XCTAssertFalse(OAuthUsageClient.isOffline(OAuthUsageClient.FetchError.rateLimited))
+        XCTAssertFalse(OAuthUsageClient.isOffline(OAuthUsageClient.FetchError.unauthorized))
+    }
+
     func testEmptyResponseIsError() {
         let snap = OAuthUsageClient.parse("{}".data(using: .utf8)!)
         XCTAssertFalse(snap.hasData)

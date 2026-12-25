@@ -58,7 +58,9 @@ struct OAuthUsageClient: Sendable {
             Self.recordSuccess()
             return fresh
         } catch {
-            Self.recordFailure()
+            // Offline isn't the endpoint refusing us: backing off from it left the
+            // app stale for up to 30 min after the network came back.
+            if !Self.isOffline(error) { Self.recordFailure() }
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             if var c = cached {
                 c.stale = true
@@ -74,6 +76,15 @@ struct OAuthUsageClient: Sendable {
             let empty = LimitsSnapshot(fetchedAt: Date(), error: message)
             writeCache(empty)
             return empty
+        }
+    }
+
+    /// The request never reached the server (no network yet, e.g. right after wake).
+    static func isOffline(_ error: Error) -> Bool {
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .dnsLookupFailed,
+             .dataNotAllowed, .internationalRoamingOff: return true
+        default: return false
         }
     }
 

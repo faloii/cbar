@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 import AppKit
+import Network
 
 /// Popover cards the user can show/hide and reorder (Settings → 섹션).
 /// Declaration order is the default layout order.
@@ -269,6 +270,8 @@ final class UsageStore: ObservableObject {
     var timer: Timer?
     let reader = ClaudeDataReader()
     let limitsClient = OAuthUsageClient()
+    private let pathMonitor = NWPathMonitor()
+    private var wasOffline = false
 
     init() {
         if notifyOnWarning { Notifier.requestAuthorizationIfNeeded() }
@@ -287,8 +290,20 @@ final class UsageStore: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        // The wake refresh usually runs before Wi-Fi is back and fails, so fetch
+        // again as soon as the network returns instead of waiting for the next tick.
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in self?.networkChanged(online: online) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "claudebar.network"))
         refresh()
         restartTimer()
+    }
+
+    private func networkChanged(online: Bool) {
+        if online, wasOffline { refresh() }
+        wasOffline = !online
     }
 
     /// One-shot timer pinned just past the nearest limit-window reset, so the app
