@@ -7,7 +7,8 @@ import Foundation
 struct ScopedCapStatus: Equatable, Identifiable {
     var id: String { cap.model }
     let cap: ScopedWeeklyLimit
-    /// Average-pace projection of the cap's own % since the week started. The plan
+    /// Average-pace projection of the cap's own % since the week started (or was
+    /// restarted from ~0 mid-week, assumed to clear the caps too). The plan
     /// reports the cap's % only as a point reading (no history), so it's paced, not
     /// burst-blended like the weekly ring.
     let projection: Projection
@@ -21,7 +22,8 @@ struct ScopedCapStatus: Equatable, Identifiable {
         WindowRisk(utilization: cap.window.utilization, projection: projection, imminentWindow: 24 * 3600)
     }
 
-    static func evaluate(scoped: [ScopedWeeklyLimit], weekly: LimitWindow?, now: Date) -> [ScopedCapStatus] {
+    static func evaluate(scoped: [ScopedWeeklyLimit], weekly: LimitWindow?, now: Date,
+                         restartedAt: Date? = nil) -> [ScopedCapStatus] {
         // Unknown weekly limit → nothing to compare against, so no cap "binds first".
         let weeklyUtil = weekly.flatMap { $0.expired(asOf: now) ? nil : $0.utilization }
         return scoped.filter { !$0.window.expired(asOf: now) }.map { s in
@@ -31,7 +33,7 @@ struct ScopedCapStatus: Equatable, Identifiable {
                 s.remainingPctOfWeekly(weeklyUtil: u).map { $0 < 100 - u } ?? (s.window.utilization > u)
             } ?? false
             let p = Projection.paced(util: s.window.utilization, resetsAt: s.window.resetsAt,
-                                     windowSeconds: windowSeconds, now: now)
+                                     windowSeconds: windowSeconds, now: now, startedAt: restartedAt)
             return ScopedCapStatus(cap: s, projection: p, bindsFirst: binds)
         }
     }

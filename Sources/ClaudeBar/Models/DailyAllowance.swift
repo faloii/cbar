@@ -35,7 +35,10 @@ enum DailyAllowance {
     /// `todayStartUtil` is the weekly utilization at local midnight (see
     /// `todayBaseline`), or nil when there's no trustworthy pre-midnight sample
     /// (app just started, or the Mac was off) — `usedTodayPct` degrades to nil then.
+    /// `creditedToday`: % handed back since midnight (`PlanFitSignal.creditedPct`):
+    /// used today too, though it's off the meter.
     static func verdict(util: Double, resetsAt: Date?, now: Date, todayStartUtil: Double?,
+                        creditedToday: Double = 0,
                         calendar: Calendar = .current) -> Verdict? {
         guard let reset = resetsAt else { return nil }
         let secondsToReset = reset.timeIntervalSince(now)
@@ -46,11 +49,12 @@ enum DailyAllowance {
         let recommended = max(0, 100 - util) / daysRemaining
         // The week started after midnight (reset at e.g. 02:00) → everything on the
         // meter accrued today; subtracting last week's midnight baseline would read
-        // 45% as "5%". The `baseline > util` check stays as a fallback for when the
+        // 45% as "5%". The `baseline > spent` check stays as a fallback for when the
         // reset time is off by a little.
         let weekStart = reset.addingTimeInterval(-7 * 86400)
         let weekStartedToday = weekStart > calendar.startOfDay(for: now)
-        let usedToday = todayStartUtil.map { weekStartedToday || $0 > util ? util : util - $0 }
+        let spent = util + creditedToday
+        let usedToday = todayStartUtil.map { weekStartedToday || $0 > spent ? spent : spent - $0 }
 
         let workdays = remainingWorkdays(now: now, resetsAt: reset, calendar: calendar)
         var recommendedPerWorkday: Double?

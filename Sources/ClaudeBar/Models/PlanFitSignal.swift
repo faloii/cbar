@@ -39,7 +39,8 @@ enum PlanFitSignal {
     /// mid-window (seen: 82% → 36% with `resetsAt` unchanged).
     static let rescaleDrop = 20.0
     /// A real reset lands near 0; a rescale keeps real usage (36% above). Below
-    /// this after the drop, it's read as a reset.
+    /// this after the drop, it's read as a reset (which can also come mid-window,
+    /// see `credits`).
     static let resetFloor = 15.0
 
     /// The latest mid-window rescale in one window's readings (oldest→newest): a
@@ -53,18 +54,45 @@ enum PlanFitSignal {
         return nil
     }
 
-    /// Weekly % handed back by mid-window rescales in the window ending at `resetsAt`.
-    /// The $ per 1% held steady across one (measured: $11.2 before 96% → 46%, $14.1
-    /// after), so it's use credited back, not a bigger limit: the window's whole cost
-    /// was spent on the live % PLUS this.
-    static func creditedPct(samples: [UsageSample], resetsAt: Date) -> Double {
+    /// The old week's reading can linger this long past the boundary, so a drop to
+    /// near 0 only counts as mid-window when the reading before it came later.
+    static let lateResetSlack: TimeInterval = 6 * 3600
+
+    /// One mid-window drop: `before`/`after` are the times of the readings around it.
+    private struct Credit {
+        let before: Date, after: Date
+        let pct: Double
+        let toZero: Bool   // the week was restarted from ~0, not scaled down
+    }
+
+    /// Mid-window drops in the window ending at `resetsAt`, oldest first: a rescale
+    /// (seen: 96% → 46%), or the week restarted from ~0 with `resetsAt` unchanged
+    /// (seen: 91% → 4%, two days in).
+    private static func credits(samples: [UsageSample], resetsAt: Date) -> [Credit] {
         let start = resetsAt.addingTimeInterval(-7 * 86400)
-        let vals = samples.filter { $0.at >= start && $0.at < resetsAt }
-            .sorted { $0.at < $1.at }.compactMap(\.weekly)
-        // A drop to near 0 is the real reset showing up late, not a credit.
-        return zip(vals, vals.dropFirst())
-            .filter { $0 - $1 >= rescaleDrop && $1 >= resetFloor }
-            .reduce(0) { $0 + $1.0 - $1.1 }
+        let pts = samples.filter { $0.at >= start && $0.at < resetsAt }
+            .sorted { $0.at < $1.at }.compactMap { s in s.weekly.map { (at: s.at, v: $0) } }
+        return zip(pts, pts.dropFirst()).compactMap { a, b in
+            let toZero = b.v < resetFloor
+            guard a.v - b.v >= rescaleDrop,
+                  !toZero || a.at.timeIntervalSince(start) >= lateResetSlack else { return nil }
+            return Credit(before: a.at, after: b.at, pct: a.v - b.v, toZero: toZero)
+        }
+    }
+
+    /// Weekly % handed back mid-window in the window ending at `resetsAt`, optionally
+    /// only by drops seen at or after `since`. The $ per 1% held steady across one
+    /// (measured: $11.2 before 96% → 46%, $14.1 after), so it's use credited back, not
+    /// a bigger limit: the window's whole cost was spent on the live % PLUS this.
+    static func creditedPct(samples: [UsageSample], resetsAt: Date, since: Date = .distantPast) -> Double {
+        credits(samples: samples, resetsAt: resetsAt).filter { $0.after >= since }.reduce(0) { $0 + $1.pct }
+    }
+
+    /// When the window ending at `resetsAt` was last restarted from ~0 mid-week; nil
+    /// if it wasn't. It's the last reading before the drop, so everything on the meter
+    /// now accrued after it.
+    static func restartedAt(samples: [UsageSample], resetsAt: Date) -> Date? {
+        credits(samples: samples, resetsAt: resetsAt).last(where: \.toZero)?.before
     }
 
     /// Buckets weekly-utilization samples into 7-day weeks and takes each week's

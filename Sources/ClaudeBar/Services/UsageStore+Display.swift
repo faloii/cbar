@@ -197,7 +197,10 @@ extension UsageStore {
     /// Live per-model caps with their pace, and whether each runs out before the
     /// weekly limit — see `ScopedCapStatus`.
     var scopedCapStatus: [ScopedCapStatus] {
-        ScopedCapStatus.evaluate(scoped: limits?.scopedWeekly ?? [], weekly: liveWeekly, now: Date())
+        ScopedCapStatus.evaluate(scoped: limits?.scopedWeekly ?? [], weekly: liveWeekly, now: Date(),
+                                 restartedAt: liveWeekly?.resetsAt.flatMap {
+                                     PlanFitSignal.restartedAt(samples: weeklyTrend, resetsAt: $0)
+                                 })
     }
 
     /// "남은 주간 N% ≈ 모델 X 약 M턴", priced per model under the plan's per-model

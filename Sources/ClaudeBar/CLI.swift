@@ -50,6 +50,10 @@ enum CLI {
     }
 
     /// Short human-readable burn-rate note for the CLI, or nil to print nothing.
+    private static func weekRestartedAt(_ l: LimitsSnapshot) -> Date? {
+        l.weekly7d?.resetsAt.flatMap { PlanFitSignal.restartedAt(samples: WeeklyHistory.load(), resetsAt: $0) }
+    }
+
     private static func projectionNote(_ p: Projection, now: Date) -> String? {
         func rate() -> String { p.ratePerHour >= 10 ? "\(Int(p.ratePerHour.rounded()))%/h" : String(format: "%.1f%%/h", p.ratePerHour) }
         switch p.verdict {
@@ -87,7 +91,8 @@ enum CLI {
                                                            windowSeconds: 7 * 24 * 3600, now: now, credited: credited) }
                 limit("Session 5h", l.session5h, sp)
                 limit("Weekly 7d", l.weekly7d, wp)
-                for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now) {
+                for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now,
+                                                  restartedAt: weekRestartedAt(l)) {
                     let sc = c.cap
                     // Its pace only matters when it stops before the weekly limit does.
                     limit("Weekly \(sc.model)", sc.window, c.bindsFirst ? c.projection : nil)
@@ -218,7 +223,8 @@ enum CLI {
                 .map { ["model": $0.model, "turns": $0.turns, "capped": $0.capped] as [String: Any] }
         }
         if let l = limits {
-            let liveCaps = ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: s.generatedAt)
+            let liveCaps = ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: s.generatedAt,
+                                                    restartedAt: weekRestartedAt(l))
             obj["planLimits"] = [
                 "fetchedAt": ISO8601DateFormatter().string(from: l.fetchedAt),
                 "stale": l.stale,

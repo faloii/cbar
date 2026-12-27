@@ -669,6 +669,23 @@ final class ModelBurnTests: XCTestCase {
         // The old reading lingering just past the boundary is the reset, not a credit.
         XCTAssertEqual(PlanFitSignal.creditedPct(samples: [s(0.01, 97), s(1, 0), s(9, 12)], resetsAt: reset), 0)
         XCTAssertEqual(PlanFitSignal.creditedPct(samples: [], resetsAt: reset), 0)
+        XCTAssertNil(PlanFitSignal.restartedAt(samples: week, resetsAt: reset))   // scaled, not restarted
+
+        // Restarted from ~0 two days in, `resetsAt` unchanged (seen: 91% → 4%).
+        let restarted = [s(1, 0), s(43, 91), s(45, 4), s(80, 38)]
+        XCTAssertEqual(PlanFitSignal.creditedPct(samples: restarted, resetsAt: reset), 87)
+        XCTAssertEqual(PlanFitSignal.restartedAt(samples: restarted, resetsAt: reset), s(43, 0).at)
+        // Only drops seen since the given time.
+        XCTAssertEqual(PlanFitSignal.creditedPct(samples: restarted, resetsAt: reset, since: s(44, 0).at), 87)
+        XCTAssertEqual(PlanFitSignal.creditedPct(samples: restarted, resetsAt: reset, since: s(46, 0).at), 0)
+    }
+
+    func testUsedTodayCountsUseHandedBackToday() {
+        // Midnight 72%, up to 91%, restarted to 4%, now 5%: 19 + 1 = 20% used today.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let v = DailyAllowance.verdict(util: 5, resetsAt: now.addingTimeInterval(4 * 86400), now: now,
+                                       todayStartUtil: 72, creditedToday: 87)
+        XCTAssertEqual(v?.usedTodayPct ?? 0, 20, accuracy: 0.01)
     }
 
     func testCostBasisChangesShareAndMultiplier() {
@@ -1273,6 +1290,22 @@ final class OAuthUsageParseTests: XCTestCase {
     private func fableCap(util: Double, used: Double, resetsAt: Date?) -> ScopedWeeklyLimit {
         ScopedWeeklyLimit(model: "Fable", window: LimitWindow(utilization: util, resetsAt: resetsAt),
                           allowancePctOfWeekly: 50, usedPctOfWeekly: used)
+    }
+
+    func testCapPaceRunsFromAMidWeekRestart() {
+        // 4 days in, restarted 2 days ago: 60% in 48h fills the other 40% in 32h, not 64h.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = now.addingTimeInterval(3 * 86400)
+        func hoursToFull(_ restart: Date?) -> Double {
+            let c = ScopedCapStatus.evaluate(scoped: [fableCap(util: 60, used: 30, resetsAt: reset)],
+                                             weekly: LimitWindow(utilization: 35, resetsAt: reset),
+                                             now: now, restartedAt: restart)
+            return (c.first?.projection.timeToFull ?? 0) / 3600
+        }
+        XCTAssertEqual(hoursToFull(nil), 64, accuracy: 0.01)
+        XCTAssertEqual(hoursToFull(now.addingTimeInterval(-2 * 86400)), 32, accuracy: 0.01)
+        // Too soon after the restart to judge → the whole-week average, not silence.
+        XCTAssertEqual(hoursToFull(now.addingTimeInterval(-3600)), 64, accuracy: 0.01)
     }
 
     func testScopedCapBindsFirstOnlyWhenItsShareIsTighter() {

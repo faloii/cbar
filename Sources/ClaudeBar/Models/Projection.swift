@@ -148,11 +148,16 @@ struct Projection: Equatable {
     /// `credited`: % a mid-window rescale handed back (`PlanFitSignal.creditedPct`).
     /// It was burned in the elapsed time too, so it counts toward the rate — but not
     /// toward what's used now.
+    /// `startedAt`: when this meter was restarted from ~0 mid-window; the average runs
+    /// from there once enough time has passed to judge it.
     static func paced(util: Double, resetsAt: Date?, windowSeconds: TimeInterval, now: Date,
-                      credited: Double = 0) -> Projection {
+                      credited: Double = 0, startedAt: Date? = nil) -> Projection {
         guard let reset = resetsAt else { return .measuring }
         let secondsToReset = reset.timeIntervalSince(now)
-        let elapsed = windowSeconds - secondsToReset
+        var elapsed = windowSeconds - secondsToReset
+        if let sinceRestart = startedAt.map({ now.timeIntervalSince($0) }), sinceRestart >= pacedMinElapsed {
+            elapsed = min(elapsed, sinceRestart)
+        }
         guard util > 0 else {
             return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .idle)
         }

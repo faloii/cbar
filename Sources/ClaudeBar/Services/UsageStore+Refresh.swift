@@ -193,7 +193,11 @@ extension UsageStore {
                 points: weeklyTrend.compactMap { s in s.weekly.map { (at: s.at, util: $0) } },
                 midnight: midnight)
             weeklyAllowance = DailyAllowance.verdict(util: w.utilization, resetsAt: w.resetsAt, now: now,
-                                                     todayStartUtil: todayStartUtil)
+                                                     todayStartUtil: todayStartUtil,
+                                                     creditedToday: w.resetsAt.map {
+                                                         PlanFitSignal.creditedPct(samples: weeklyTrend, resetsAt: $0,
+                                                                                   since: midnight)
+                                                     } ?? 0)
         } else {
             weeklyProjection = nil
             weeklyAllowance = nil
