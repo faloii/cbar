@@ -1174,6 +1174,21 @@ final class AdviceTests: XCTestCase {
         XCTAssertTrue(tip?.text.contains("지금 세션은 아직 8%") ?? false)
     }
 
+    func testSessionImbalanceOmitsLiveNoteUnlessBothLimitsHaveRoom() throws {
+        let recaps = [SessionCoach.Recap(peak: 99, endedAt: 99), SessionCoach.Recap(peak: 20, endedAt: 15)]
+        let calm = Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: 7200, verdict: .idle)
+        func saysRelax(session: Double, weekly: Double, _ wp: Projection? = nil) throws -> Bool {
+            let tips = Advice.compute(session: calm, weekly: wp, sessionUtil: session, weeklyUtil: weekly,
+                                      models: [], warnThreshold: 80, now: now, recentSessionRecaps: recaps)
+            return try XCTUnwrap(tips.first { $0.kind == .sessionImbalance }).text.contains("편하게 쓰세요")
+        }
+        XCTAssertTrue(try saysRelax(session: 8, weekly: 40))
+        XCTAssertFalse(try saysRelax(session: 85, weekly: 40))   // was "아직 85%밖에 안 썼으니 편하게 쓰세요"
+        XCTAssertFalse(try saysRelax(session: 8, weekly: 92))    // the week is nearly gone
+        let fast = Projection(ratePerHour: 2, timeToFull: 25 * 3600, secondsToReset: 3 * 86400, verdict: .atRisk)
+        XCTAssertFalse(try saysRelax(session: 8, weekly: 50, fast))
+    }
+
     func testSessionImbalanceOmitsLiveNoteWhenLiveSessionAtRisk() {
         let recaps = [SessionCoach.Recap(peak: 99, endedAt: 99), SessionCoach.Recap(peak: 20, endedAt: 15)]
         let live = Projection(ratePerHour: 40, timeToFull: 1800, secondsToReset: 7200, verdict: .atRisk)

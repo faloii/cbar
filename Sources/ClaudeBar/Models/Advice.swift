@@ -213,8 +213,14 @@ enum Advice {
                 // Ground the reassurance in the LIVE session, not just generic
                 // advice — a fresh, calm window is the actual reason not to worry.
                 // Only when the live session is CONFIRMED calm (.safe/.idle), not
-                // merely "not yet known to be atRisk" (.measuring has no signal yet).
-                if let u = sessionUtil, let s = session, s.verdict == .safe || s.verdict == .idle {
+                // merely "not yet known to be atRisk" (.measuring has no signal yet),
+                // and neither limit is past what the headline calls safe: "아직
+                // 85%밖에" isn't room, nor is a fresh session in a week that's nearly gone.
+                func hasRoom(_ util: Double?, _ p: Projection?) -> Bool {
+                    util.map { WindowRisk(utilization: $0, projection: p, imminentWindow: 0).tier == .safe } ?? true
+                }
+                if let u = sessionUtil, let s = session, s.verdict == .safe || s.verdict == .idle,
+                   hasRoom(u, s), hasRoom(weeklyUtil, weekly) {
                     text += " 지금 세션은 아직 \(Int(u.rounded()))%밖에 안 썼으니 편하게 쓰세요."
                 }
                 tips.append(AdviceTip(kind: .sessionImbalance, level: .info, icon: "arrow.up.arrow.down",
