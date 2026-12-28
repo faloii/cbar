@@ -292,6 +292,34 @@ final class PlanStatusTests: XCTestCase {
         XCTAssertEqual(h.tier, .danger)
         XCTAssertTrue(h.text.hasPrefix("주간이 이 속도면"))
     }
+
+    func testFullLimitIsNotOneThatWillRunOut() {
+        func risk(_ util: Double, _ p: Projection?) -> WindowRisk {
+            WindowRisk(utilization: util, projection: p, imminentWindow: 24 * 3600)
+        }
+        // At 100% the pace math still says "at risk, full in 0s".
+        let fullNow = Projection(ratePerHour: 1, timeToFull: 0, secondsToReset: 32 * 3600, verdict: .atRisk)
+        let fable = [("Fable 전용", risk(100, fullNow))]
+
+        // 12-28: session 24%, weekly 62%, Fable 100%.
+        let cap = PlanStatus.headline(session: risk(24, calm), weekly: risk(62, calm), caps: fable)
+        XCTAssertEqual(cap.text, "Fable 전용 한도를 다 썼어요. 다른 모델은 쓸 수 있어요")
+        XCTAssertEqual(cap.tier, .danger)
+        // The other models are about to stop too → that warning isn't hidden.
+        XCTAssertEqual(PlanStatus.headline(session: risk(60, atRiskSoon), weekly: risk(62, calm), caps: fable).text,
+                       "Fable 전용 한도는 다 썼고, 세션이 이 속도면 리셋 전에 소진돼요")
+        XCTAssertEqual(PlanStatus.headline(session: risk(24, calm), weekly: risk(90, calm), caps: fable).text,
+                       "Fable 전용 한도는 다 썼고, 주간 90% 사용 — 한도에 가까워요")
+
+        // A full session/weekly blocks every model, whatever the pace says.
+        for p in [fullNow, calm] {
+            let s = PlanStatus.headline(session: risk(100, p), weekly: risk(62, calm), caps: fable)
+            XCTAssertEqual(s.text, "세션 한도를 다 썼어요. 리셋까지 막혀요")
+            XCTAssertEqual(s.tier, .danger)
+        }
+        XCTAssertEqual(PlanStatus.headline(session: risk(100, calm), weekly: risk(100, fullNow)).text,
+                       "세션·주간 한도를 다 썼어요. 리셋까지 막혀요")
+    }
 }
 
 final class RiskTierTests: XCTestCase {

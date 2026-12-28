@@ -72,6 +72,8 @@ struct WindowRisk: Equatable {
     /// the headline says "이 속도면…" or just states how much is used.
     let paceDriven: Bool
     let utilization: Double
+    /// Already used up: there's no pace left to warn about.
+    var isFull: Bool { utilization >= 100 }
 
     init(utilization: Double, projection: Projection?, imminentWindow: TimeInterval) {
         let pace = RiskTier.forPace(projection, imminentWindow: imminentWindow)
@@ -86,11 +88,22 @@ struct WindowRisk: Equatable {
 enum PlanStatus {
     /// `caps`: per-model caps that run out before the weekly limit ("Fable 전용") —
     /// without them the badge said "이번 주 안 막혀요" while Fable was about to stop.
+    /// A limit that's already full is named as such, not as one that "will" run out: a
+    /// full session/weekly blocks everything, a full cap only its own model — so then a
+    /// session or weekly at the same tier still gets its warning in the same line.
     static func headline(session: WindowRisk?, weekly: WindowRisk?,
                          caps: [(String, WindowRisk)] = []) -> (tier: RiskTier, text: String) {
-        let named: [(String, WindowRisk)] = [("세션", session), ("주간", weekly)].compactMap { n, r in r.map { (n, $0) } }
-            + caps
+        func names(_ l: [(String, WindowRisk)]) -> String { l.map(\.0).joined(separator: "·") }
+        let shared = [("세션", session), ("주간", weekly)].compactMap { n, r in r.map { (n, $0) } }
+        let full = shared.filter(\.1.isFull)
+        guard full.isEmpty else { return (.danger, "\(names(full)) 한도를 다 썼어요. 리셋까지 막혀요") }
+        let fullCaps = caps.filter(\.1.isFull)
+        let named = shared + caps.filter { !$0.1.isFull }
         let tier = named.map(\.1.tier).max() ?? .safe
+        if !fullCaps.isEmpty, tier != .danger {
+            return (.danger, "\(names(fullCaps)) 한도를 다 썼어요. 다른 모델은 쓸 수 있어요")
+        }
+        let lead = fullCaps.isEmpty ? "" : "\(names(fullCaps)) 한도는 다 썼고, "
         guard tier != .safe else { return (.safe, "지금 페이스면 오늘·이번 주 안 막혀요") }
         let worst = named.filter { $0.1.tier == tier }
         // Blame the pace only when the pace is what put it here — a 72% window used at
@@ -98,12 +111,12 @@ enum PlanStatus {
         // the rings would otherwise say "딱 좋은 속도" right below a pace warning).
         let paced = worst.filter { $0.1.paceDriven }
         if !paced.isEmpty {
-            let subject = paced.map(\.0).joined(separator: "·")
-            return (tier, tier == .danger ? "\(subject)이 이 속도면 리셋 전에 소진돼요"
+            let subject = names(paced)
+            return (tier, tier == .danger ? "\(lead)\(subject)이 이 속도면 리셋 전에 소진돼요"
                                           : "\(subject) 페이스 주의 — 리셋 전에 빠듯할 수 있어요")
         }
         let used = worst.map { "\($0.0) \(Int($0.1.utilization.rounded()))%" }.joined(separator: " · ")
-        return (tier, tier == .danger ? "\(used) 사용 — 한도에 가까워요" : "\(used) 사용 — 여유가 줄었어요")
+        return (tier, tier == .danger ? "\(lead)\(used) 사용 — 한도에 가까워요" : "\(used) 사용 — 여유가 줄었어요")
     }
 }
 
