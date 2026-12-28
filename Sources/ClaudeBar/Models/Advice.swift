@@ -107,11 +107,15 @@ enum Advice {
             }
         }
 
+        let weeklyBinding = (weeklyUtil ?? 0) >= t || weekly?.verdict == .atRisk   // see 3)
+
         // 2) Almost there — high, but coasting to a near reset (not at risk). Encourage.
         if let s = session, s.verdict != .atRisk, let u = sessionUtil, u >= t,
            let toReset = s.secondsToReset, toReset > 0, toReset <= 20 * 60 {
             tips.append(AdviceTip(kind: .resetImminent, level: .good, icon: "hourglass.bottomhalf.filled",
-                text: "리셋 \(dur(toReset)) 전 — 조금만 버티면 한도가 새로 채워져요. 큰 작업은 그때 돌리세요."))
+                text: weeklyBinding
+                    ? "세션 리셋 \(dur(toReset)) 전 — 조금만 버티면 세션 한도는 새로 채워져요."
+                    : "리셋 \(dur(toReset)) 전 — 조금만 버티면 한도가 새로 채워져요. 큰 작업은 그때 돌리세요."))
         }
 
         // 3) Under-use — you'll leave the (session) allowance on the table (it doesn't
@@ -120,7 +124,6 @@ enum Advice {
         //    and "지금 돌리세요" next to tip #4's "리셋 후로 미루세요" is contradictory —
         //    and actively wrong, since the weekly cap is what you'd actually hit. Defer
         //    to the weekly-defer advice whenever weekly is at/over threshold or at risk.
-        let weeklyBinding = (weeklyUtil ?? 0) >= t || weekly?.verdict == .atRisk
         if let s = session, s.verdict == .safe, let left = s.headroomAtReset, left >= 25,
            let toReset = s.secondsToReset, toReset >= 3600, !weeklyBinding {
             let turnPart = turns(left).map { "남은 한도로 약 \($0)턴 더 쓸 수 있어요. " } ?? ""

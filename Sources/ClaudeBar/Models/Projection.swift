@@ -227,6 +227,14 @@ struct Projection: Equatable {
                           verdict: verdict, projectedAtReset: projected)
     }
 
+    /// The live session's pace. None (`.measuring`) while the week is full: nothing can
+    /// run, yet the last 45 min would go on reading as "곧 막힘" and, once flat, as
+    /// "여유 있어요".
+    static func session(points: [(Date, Double)], resetsAt: Date?, weekly: LimitWindow?, now: Date) -> Projection {
+        let weekFull = weekly.map { $0.utilization >= 100 && !$0.expired(asOf: now) } ?? false
+        return compute(points: weekFull ? [] : points, resetsAt: resetsAt, now: now)
+    }
+
     /// Weekly projection that combines the realized whole-week average pace (`paced`,
     /// stable, ignores short bursts) with a short recent-burst trajectory (`compute`,
     /// the same ~45min-lookback math the session uses). `paced` alone has a blind spot

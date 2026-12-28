@@ -33,8 +33,9 @@ extension UsageStore {
 
     /// The next few session-window reset times — plan heavy work around today's
     /// rhythm instead of only reacting when the current window is about to flip.
+    /// None while the week is full: they assume you keep working.
     var upcomingResets: [Date] {
-        guard let next = liveSession?.resetsAt else { return [] }
+        guard let next = liveSession?.resetsAt, (liveWeekly?.utilization ?? 0) < 100 else { return [] }
         return UpcomingResets.compute(nextReset: next, now: snapshot.generatedAt)
     }
 

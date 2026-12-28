@@ -1888,6 +1888,81 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertFalse(s.wasBlocked)                          // consumed
     }
 
+    /// The session resets on its own while the week is still full: nothing is freed, and
+    /// "한도 풀렸어요" would also run auto-resume into the wall.
+    func testSessionResetInAFullWeekIsNotFreed() {
+        var s = LimitAlertState()
+        let full = win(100, resetIn: 2 * 86400)
+        XCTAssertTrue(eval(session: win(95, resetIn: 3600), weekly: full, state: &s).contains { $0.id == "blocked" })
+        XCTAssertFalse(eval(session: win(95, resetIn: 600), weekly: full, state: &s).contains { $0.id == "reset-soon" })
+        // A fresh reading straight after the reset, with no expired tick in between.
+        let reset = eval(session: win(1, resetIn: 5 * 3600), weekly: full, state: &s)
+        XCTAssertFalse(reset.contains { $0.id == "reset-after-block" || $0.id == "reset-done" })
+        XCTAssertTrue(s.wasBlocked)   // still armed for the real thing
+        let freed = eval(session: win(1, resetIn: 5 * 3600), weekly: win(0, resetIn: 7 * 86400), state: &s)
+        XCTAssertEqual(freed.filter { $0.id == "reset-after-block" }.count, 1)
+        XCTAssertFalse(s.wasBlocked)
+    }
+
+    func testNoSessionPaceWhileTheWeekIsFull() {
+        let points = [(now.addingTimeInterval(-1800), 65.0), (now.addingTimeInterval(-60), 85.0)]   // ~41%/h
+        func pace(_ weekly: LimitWindow?) -> Projection {
+            Projection.session(points: points, resetsAt: now.addingTimeInterval(5400), weekly: weekly, now: now)
+        }
+        XCTAssertEqual(pace(nil).verdict, .atRisk)
+        XCTAssertEqual(pace(win(99, resetIn: 86400)).verdict, .atRisk)
+        XCTAssertEqual(pace(win(100, resetIn: -60)).verdict, .atRisk)   // that week is over
+        let blocked = pace(win(100, resetIn: 86400))
+        XCTAssertEqual(blocked.verdict, .measuring)
+        XCTAssertEqual(blocked.secondsToReset, 5400)
+        // The tick that fills the week: blocked now, not also "세션 한도 곧 막힘".
+        var s = LimitAlertState()
+        let ids = eval(session: win(85, resetIn: 5400), weekly: win(100, resetIn: 86400), sp: blocked, state: &s).map(\.id)
+        XCTAssertTrue(ids.contains("blocked"))
+        XCTAssertFalse(ids.contains("block-imminent"))
+    }
+
+    /// Whatever the session is doing, nothing may push more use in a week that's full or
+    /// nearly so: the weekly tip next to it says to wait for the weekly reset.
+    @MainActor func testNothingPushesMoreUseInATightWeek() {
+        let recaps = [SessionCoach.Recap(peak: 99, endedAt: 99), SessionCoach.Recap(peak: 20, endedAt: 15)]
+        /// Every session line shown for this state, with the session's last 45 min rising by `rise`.
+        func lines(session su: Double, rise: Double, resetIn: TimeInterval, weekly wu: Double) -> [String] {
+            let session = win(su, resetIn: resetIn), weekly = win(wu, resetIn: 32 * 3600)
+            let sp = Projection.session(points: [(now.addingTimeInterval(-2400), su - rise), (now, su)],
+                                        resetsAt: session.resetsAt, weekly: weekly, now: now)
+            let wp = Projection.paced(util: wu, resetsAt: weekly.resetsAt, windowSeconds: 7 * 86400, now: now)
+            let binding = wu >= 80 || wp.verdict == .atRisk
+            var s = LimitAlertState()
+            return [WorkTimeLine(window: session, projection: sp, now: now, weeklyBinding: binding,
+                                 weeklyBlocked: wu >= 100 ? weekly : nil).state.text,
+                    PaceLine(window: session, projection: sp, now: now, weeklyBinding: binding).state.text]
+                + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: 80,
+                                 now: now, recentSessionRecaps: recaps).map(\.text)
+                + eval(session: session, weekly: weekly, sp: sp, wp: wp, state: &s).map(\.body)
+        }
+        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면"]
+        // Blocked by the week: nor is anything about to block, free up, or have room.
+        let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘"]
+        for wu in [92.0, 100] {
+            for su in [8.0, 40, 72, 85, 95] {
+                for rise in [0.0, 1, 6] {
+                    for resetIn in [600.0, 7200] {
+                        for text in lines(session: su, rise: rise, resetIn: resetIn, weekly: wu) {
+                            for bad in push + (wu >= 100 ? moot : []) where text.contains(bad) {
+                                XCTFail("session \(su) (+\(rise), reset in \(resetIn / 60)m), week \(wu): \(text)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A calm week still gets all of them.
+        let calm = lines(session: 85, rise: 0, resetIn: 600, weekly: 30) + lines(session: 40, rise: 1, resetIn: 7200, weekly: 30)
+            + lines(session: 8, rise: 0, resetIn: 7200, weekly: 30)
+        for good in push { XCTAssertTrue(calm.contains { $0.contains(good) }, good) }
+    }
+
     func testResetSoonWhenHighAndClose() {
         var s = LimitAlertState()
         let out = eval(session: win(90, resetIn: 10 * 60), state: &s)

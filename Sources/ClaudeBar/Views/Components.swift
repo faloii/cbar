@@ -427,6 +427,8 @@ struct PaceLine: View {
     let window: LimitWindow
     let projection: Projection?
     let now: Date
+    /// See `WorkTimeLine.weeklyBinding`.
+    var weeklyBinding = false
 
     var body: some View {
         let s = state
@@ -451,7 +453,7 @@ struct PaceLine: View {
         return "현재 \(rate(measured)) · 권장 ~\(rate(rec))"
     }
 
-    private var state: (text: String, color: Color, icon: String) {
+    var state: (text: String, color: Color, icon: String) {
         // util ≥ 100 and the "you'll block" message belong to WorkTimeLine.
         if window.utilization >= 100 { return ("", .secondary, "") }
         guard let rec = Pace.sustainableRate(util: window.utilization,
@@ -469,7 +471,10 @@ struct PaceLine: View {
             return ("좀 빠르게 쓰는 중 — 살짝 늦추면 리셋까지 안 막혀요", .orange, "hare.fill")
         case .safe:
             if measured > rec * 1.25 { return ("살짝 빠른 편 — 이대로도 괜찮지만 늦추면 더 여유로워요", .orange, "hare") }
-            if measured < rec * 0.6  { return ("여유롭게 쓰는 중 — 더 써도 리셋 전엔 안 막혀요", .primary, "tortoise") }
+            if measured < rec * 0.6 {
+                return ("여유롭게 쓰는 중 — " + (weeklyBinding ? "세션은 이대로면" : "더 써도") + " 리셋 전엔 안 막혀요",
+                        .primary, "tortoise")
+            }
             return ("딱 좋은 속도로 쓰고 있어요", .green, "checkmark.circle")
         }
     }
@@ -482,8 +487,8 @@ struct WorkTimeLine: View {
     let window: LimitWindow
     let projection: Projection?
     let now: Date
-    /// Weekly is the binding constraint (`UsageStore.isWeeklyBinding`) — then
-    /// session headroom isn't a reason to "run heavy work now".
+    /// Weekly is the binding constraint (`UsageStore.isWeeklyBinding`) — then neither
+    /// session headroom nor a session reset is a reason to run heavy work.
     var weeklyBinding = false
     /// The weekly window when it's at 100% — then nothing the session ring says
     /// matters until the WEEKLY reset.
@@ -503,7 +508,7 @@ struct WorkTimeLine: View {
 
     private func dur(_ s: TimeInterval) -> String { Fmt.countdown(to: now.addingTimeInterval(s), from: now) }
 
-    private var state: (text: String, color: Color, icon: String) {
+    var state: (text: String, color: Color, icon: String) {
         let toReset = window.resetsAt?.timeIntervalSince(now)
         if let wb = weeklyBlocked {
             let r = wb.resetsAt.map { Fmt.countdown(to: $0, from: now) } ?? "?"
@@ -514,7 +519,7 @@ struct WorkTimeLine: View {
             return ("지금 막힘 · \(r) 후 새로 채워져요", .red, "nosign")
         }
         // About to refresh anyway — tell them to park big work for the reset.
-        if let tr = toReset, tr > 0, tr <= 15 * 60 {
+        if let tr = toReset, tr > 0, tr <= 15 * 60, !weeklyBinding {
             return ("리셋 \(dur(tr)) 전 — 큰 작업은 리셋 직후 돌리세요", .green, "hourglass.bottomhalf.filled")
         }
         guard let b = SessionCoach.workBudget(session: projection, util: window.utilization,

@@ -170,8 +170,8 @@ extension UsageStore {
         weeklyTrend = WeeklyHistory.load().filter { $0.weekly != nil }.sorted { $0.at < $1.at }
         sessionRecapsToday = SessionCoach.recentSessionRecaps(samples: samples, now: now)
         // Session = rolling 5h window → recent burst rate.
-        sessionProjection = Projection.compute(points: samples.compactMap { s in s.session.map { (s.at, $0) } },
-                                               resetsAt: liveSession?.resetsAt, now: now)
+        sessionProjection = Projection.session(points: samples.compactMap { s in s.session.map { (s.at, $0) } },
+                                               resetsAt: liveSession?.resetsAt, weekly: liveWeekly, now: now)
         // Feeds the personal "usual speed at this hour" baseline (see `HourlyBurnHistory`).
         // Idle/near-zero rates are skipped inside `append` so they don't drag every
         // hour's median toward zero.

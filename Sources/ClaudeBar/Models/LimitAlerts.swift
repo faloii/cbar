@@ -124,6 +124,10 @@ enum LimitAlerts {
         // the clock, without waiting for the next successful fetch.)
         let liveSession = session.flatMap { $0.expired(asOf: now) ? nil : $0 }
         let liveWeekly = weekly.flatMap { $0.expired(asOf: now) ? nil : $0 }
+        // The week outranks the session: once it's full a session reset frees nothing, and
+        // when it's nearly gone (same rule as the advice card) it's no cue for big work.
+        let weeklyFull = (liveWeekly?.utilization ?? 0) >= 100
+        let weeklyBinding = (liveWeekly?.utilization ?? 0) >= t || weeklyProjection?.verdict == .atRisk
 
         // A raw verdict flip (.atRisk → anything else) re-arms a "fires once per
         // episode" flag on ANY momentary dip — and the short-window burn rate
@@ -312,10 +316,11 @@ enum LimitAlerts {
             } else {
                 if let reset = s.resetsAt {
                     let secs = reset.timeIntervalSince(now)
-                    if s.utilization >= t, secs > 0, secs <= resetSoonWindow, !state.resetSoon {
+                    if s.utilization >= t, secs > 0, secs <= resetSoonWindow, !state.resetSoon, !weeklyFull {
                         state.resetSoon = true
                         out.append(LimitAlert(id: "reset-soon", title: "세션 한도 곧 리셋",
-                            body: "\(Fmt.countdown(to: reset, from: now)) 뒤 풀립니다. 큰 작업은 잠깐 기다리면 돼요.",
+                            body: "\(Fmt.countdown(to: reset, from: now)) 뒤 풀립니다."
+                                + (weeklyBinding ? "" : " 큰 작업은 잠깐 기다리면 돼요."),
                             urgency: .nudge))
                     } else if secs > resetSoonWindow {
                         state.resetSoon = false
@@ -324,7 +329,8 @@ enum LimitAlerts {
                 // Sharp drop from a high level → the window just reset. Naturally
                 // one-shot: next tick `prevSessionUtil` is already low. If we'd hit the
                 // wall, make it an action prompt to resume right away (the dead time is over).
-                if let prev = state.prevSessionUtil, prev >= resetWasHigh, s.utilization < resetNowLow {
+                // As above, only if nothing ELSE still blocks.
+                if !blocked, let prev = state.prevSessionUtil, prev >= resetWasHigh, s.utilization < resetNowLow {
                     if state.wasBlocked {
                         // Distinct id: also the trigger for optional auto-resume (see UsageStore).
                         out.append(LimitAlert(id: "reset-after-block", title: "한도 풀렸어요 — 다시 시작하세요",

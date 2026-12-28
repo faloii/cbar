@@ -407,7 +407,8 @@ struct MenuContentView: View {
                 // reads as one "about the 세션 ring" block, not a wall of text.
                 VStack(alignment: .leading, spacing: 3) {
                     if let w = session {
-                        PaceLine(window: w, projection: store.sessionProjection, now: snap.generatedAt)
+                        PaceLine(window: w, projection: store.sessionProjection, now: snap.generatedAt,
+                                 weeklyBinding: store.isWeeklyBinding)
                     }
                     UpcomingResetsLine(resets: store.upcomingResets)
                 }
