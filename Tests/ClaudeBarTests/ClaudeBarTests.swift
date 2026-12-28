@@ -1933,10 +1933,15 @@ final class LimitAlertsTests: XCTestCase {
                                         resetsAt: session.resetsAt, weekly: weekly, now: now)
             let wp = Projection.paced(util: wu, resetsAt: weekly.resetsAt, windowSeconds: 7 * 86400, now: now)
             let binding = wu >= 80 || wp.verdict == .atRisk
+            let budget = SessionCoach.workBudget(session: sp, util: su, resetsAt: session.resetsAt, now: now)
+            let endsFirst = binding && budget.map {
+                SessionCoach.weekMayEndFirst(weekly: weekly, projection: wp, within: $0.workableSeconds, now: now)
+            } ?? false
             var s = LimitAlertState()
             return [WorkTimeLine(window: session, projection: sp, now: now, weeklyBinding: binding,
-                                 weeklyBlocked: wu >= 100 ? weekly : nil).state.text,
-                    PaceLine(window: session, projection: sp, now: now, weeklyBinding: binding).state.text]
+                                 weekly: weekly, weekMayEndFirst: endsFirst).state.text,
+                    PaceLine(window: session, projection: sp, now: now, weeklyBinding: binding,
+                             weekMayEndFirst: endsFirst).state.text]
                 + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: 80,
                                  now: now, recentSessionRecaps: recaps).map(\.text)
                 + eval(session: session, weekly: weekly, sp: sp, wp: wp, state: &s).map(\.body)
@@ -1944,12 +1949,21 @@ final class LimitAlertsTests: XCTestCase {
         let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면"]
         // Blocked by the week: nor is anything about to block, free up, or have room.
         let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘"]
-        for wu in [92.0, 100] {
+        // The line under the rings says the week may go first: nothing beside it says you're fine.
+        let weekFirst = "세션 리셋 전에 막힐 수 있어요"
+        let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮"]   // not "동안 막혀요"
+        for wu in [92.0, 98, 99, 100] {
             for su in [8.0, 40, 72, 85, 95] {
                 for rise in [0.0, 1, 6] {
                     for resetIn in [600.0, 7200] {
-                        for text in lines(session: su, rise: rise, resetIn: resetIn, weekly: wu) {
-                            for bad in push + (wu >= 100 ? moot : []) where text.contains(bad) {
+                        let all = lines(session: su, rise: rise, resetIn: resetIn, weekly: wu)
+                        // 1–2% of the week won't last 2h, unless the session itself is nearly gone.
+                        if wu == 98 || wu == 99, resetIn > 600, su <= 85 {
+                            XCTAssertTrue(all[0].contains(weekFirst), "session \(su) (+\(rise)), week \(wu): \(all[0])")
+                        }
+                        for text in all {
+                            let more = wu >= 100 ? moot : all[0].contains(weekFirst) ? promise : []
+                            for bad in push + more where text.contains(bad) {
                                 XCTFail("session \(su) (+\(rise), reset in \(resetIn / 60)m), week \(wu): \(text)")
                             }
                         }
@@ -1961,6 +1975,42 @@ final class LimitAlertsTests: XCTestCase {
         let calm = lines(session: 85, rise: 0, resetIn: 600, weekly: 30) + lines(session: 40, rise: 1, resetIn: 7200, weekly: 30)
             + lines(session: 8, rise: 0, resetIn: 7200, weekly: 30)
         for good in push { XCTAssertTrue(calm.contains { $0.contains(good) }, good) }
+        // Still enough of the week for this session: no reason to worry about it.
+        XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 92).contains { $0.contains("안 막힘") })
+        XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 99)
+            .contains("주간 한도 1% 남음 · 세션 리셋 전에 막힐 수 있어요"))
+    }
+
+    func testWeekMayEndFirst() {
+        func ends(_ util: Double, within hours: Double, weeklyResetIn: Double = 32, rate: Double = 0.7) -> Bool {
+            SessionCoach.weekMayEndFirst(
+                weekly: win(util, resetIn: weeklyResetIn * 3600),
+                projection: Projection(ratePerHour: rate, timeToFull: nil, secondsToReset: nil, verdict: .atRisk),
+                within: hours * 3600, now: now)
+        }
+        // The average pace (0.7%/h, nights included) puts 98% almost 3h out; actual work gets there sooner.
+        XCTAssertTrue(ends(99, within: 2))
+        XCTAssertTrue(ends(98, within: 2))
+        XCTAssertFalse(ends(92, within: 2))
+        XCTAssertTrue(ends(92, within: 5))
+        XCTAssertFalse(ends(99, within: 0.25))
+        // A burst already measured as faster counts at its own rate.
+        XCTAssertFalse(ends(88, within: 3))
+        XCTAssertTrue(ends(88, within: 3, rate: 6))
+        // The week resets first: only what's left until then matters.
+        XCTAssertFalse(ends(92, within: 5, weeklyResetIn: 1))
+    }
+
+    /// Both full: the line under the rings waits for the later reset, like the alert and the tip.
+    @MainActor func testWorkTimeLineWithBothFullNamesTheLaterReset() {
+        func line(_ session: LimitWindow, _ weekly: LimitWindow?) -> String {
+            WorkTimeLine(window: session, projection: nil, now: now, weekly: weekly).state.text
+        }
+        let h = 3600.0
+        XCTAssertEqual(line(win(100, resetIn: 4 * h), win(100, resetIn: h)), "지금 막힘 · 4h 0m 후 새로 채워져요")
+        XCTAssertEqual(line(win(100, resetIn: h), win(100, resetIn: 4 * h)), "주간 한도에 막힘 · 4h 0m 후 풀려요")
+        XCTAssertEqual(line(win(40, resetIn: 4 * h), win(100, resetIn: h)), "주간 한도에 막힘 · 1h 0m 후 풀려요")
+        XCTAssertEqual(line(win(100, resetIn: h), win(60, resetIn: 4 * h)), "지금 막힘 · 1h 0m 후 새로 채워져요")
     }
 
     func testResetSoonWhenHighAndClose() {
@@ -2052,6 +2102,20 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertTrue(note(97)?.contains("full in") ?? false, note(97) ?? "nil")
         // A cap that isn't the binding limit gets no pace, so no note either.
         XCTAssertNil(CLI.limitNote(LimitWindow(utilization: 100, resetsAt: reset), nil, now: now))
+    }
+
+    /// Nothing can run in a full week, so "lasts past reset" under the session is moot.
+    func testCLISessionNoteInAFullWeek() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), reset = now.addingTimeInterval(7200)
+        func note(_ util: Double, weekly: Double, weeklyResetIn: TimeInterval = 86400) -> String? {
+            CLI.limitNote(LimitWindow(utilization: util, resetsAt: reset),
+                          Projection(ratePerHour: 15, timeToFull: nil, secondsToReset: 7200, verdict: .safe),
+                          weekly: LimitWindow(utilization: weekly, resetsAt: now.addingTimeInterval(weeklyResetIn)), now: now)
+        }
+        XCTAssertEqual(note(40, weekly: 99), "↗ 15%/h · lasts past reset")
+        XCTAssertNil(note(40, weekly: 100))
+        XCTAssertEqual(note(100, weekly: 100), "full — blocked until reset ⚠")
+        XCTAssertEqual(note(40, weekly: 100, weeklyResetIn: -60), "↗ 15%/h · lasts past reset")   // that week is over
     }
 
     func testSessionRiskDoesNotRefireOnMomentaryDip() {

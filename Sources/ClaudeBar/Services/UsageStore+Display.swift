@@ -289,6 +289,14 @@ extension UsageStore {
         (liveWeekly?.utilization ?? 0) >= Double(warnThreshold) || weeklyProjection?.verdict == .atRisk
     }
 
+    /// In a tight week, whether it could run out before the session does — then the
+    /// session's own "안 막힘", or praise for its pace, no longer holds.
+    var weekMayEndFirst: Bool {
+        guard isWeeklyBinding, let w = liveWeekly, let b = sessionWorkBudget else { return false }
+        return SessionCoach.weekMayEndFirst(weekly: w, projection: weeklyProjection,
+                                            within: b.workableSeconds, now: Date())
+    }
+
     /// Menu-bar tint — the same `WindowRisk` tier as the ring for the displayed
     /// metric. When the warning glyph is up (raised by the WORST window), the tint
     /// follows that worst window too, so a calm "12%" can't sit next to a triangle

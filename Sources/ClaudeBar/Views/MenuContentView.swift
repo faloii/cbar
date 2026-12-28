@@ -385,7 +385,7 @@ struct MenuContentView: View {
             if let w = session {
                 WorkTimeLine(window: w, projection: store.sessionProjection, now: snap.generatedAt,
                              weeklyBinding: store.isWeeklyBinding,
-                             weeklyBlocked: store.liveWeekly.flatMap { $0.utilization >= 100 ? $0 : nil })
+                             weekly: weekly, weekMayEndFirst: store.weekMayEndFirst)
                     .padding(.top, 4)
             }
 
@@ -408,7 +408,7 @@ struct MenuContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if let w = session {
                         PaceLine(window: w, projection: store.sessionProjection, now: snap.generatedAt,
-                                 weeklyBinding: store.isWeeklyBinding)
+                                 weeklyBinding: store.isWeeklyBinding, weekMayEndFirst: store.weekMayEndFirst)
                     }
                     UpcomingResetsLine(resets: store.upcomingResets)
                 }

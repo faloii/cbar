@@ -37,6 +37,17 @@ enum SessionCoach {
         }
     }
 
+    /// Whether the week could run out within `span`, i.e. before the session does. Judged
+    /// at the weekly pace, but at no less than the fastest rise `combinedWeekly` still
+    /// ignores: what it falls back to is an average with the nights in it, and actual
+    /// work goes faster (98% read as "3h left" with a 2h session about to finish it).
+    static func weekMayEndFirst(weekly: LimitWindow, projection: Projection?, within span: TimeInterval,
+                                now: Date) -> Bool {
+        let hours = min(span, weekly.resetsAt?.timeIntervalSince(now) ?? span) / 3600
+        let rate = max(projection?.ratePerHour ?? 0, Projection.burstMinRise / (Projection.lookback / 3600))
+        return 100 - weekly.utilization < rate * hours
+    }
+
     /// Context size above which each turn eats a notable chunk of the limit, so
     /// `/compact` or a fresh session is worth suggesting. Was 120k (60% of a 200k
     /// window), but with 1M-context models 95% of real turns sat above it (median

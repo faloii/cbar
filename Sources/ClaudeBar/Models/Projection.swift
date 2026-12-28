@@ -231,8 +231,7 @@ struct Projection: Equatable {
     /// run, yet the last 45 min would go on reading as "곧 막힘" and, once flat, as
     /// "여유 있어요".
     static func session(points: [(Date, Double)], resetsAt: Date?, weekly: LimitWindow?, now: Date) -> Projection {
-        let weekFull = weekly.map { $0.utilization >= 100 && !$0.expired(asOf: now) } ?? false
-        return compute(points: weekFull ? [] : points, resetsAt: resetsAt, now: now)
+        compute(points: weekly?.isFull(asOf: now) == true ? [] : points, resetsAt: resetsAt, now: now)
     }
 
     /// Weekly projection that combines the realized whole-week average pace (`paced`,

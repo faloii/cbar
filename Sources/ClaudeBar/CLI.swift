@@ -55,9 +55,11 @@ enum CLI {
 
     /// The pace note under one limit, or nil to print nothing. A full window has no
     /// pace left to report ("full in <1m") — same rule as the popover's `ProjectionLine`.
-    static func limitNote(_ w: LimitWindow, _ p: Projection?, now: Date) -> String? {
+    /// Nor has the session while the week (`weekly`) is full: nothing can run.
+    static func limitNote(_ w: LimitWindow, _ p: Projection?, weekly: LimitWindow? = nil, now: Date) -> String? {
         guard let p else { return nil }
-        if w.utilization >= 100, !w.expired(asOf: now) { return "full — blocked until reset ⚠" }
+        if w.isFull(asOf: now) { return "full — blocked until reset ⚠" }
+        if weekly?.isFull(asOf: now) == true { return nil }
         return projectionNote(p, now: now)
     }
 
@@ -83,12 +85,12 @@ enum CLI {
         if let l = limits {
             print("Plan limits\(l.stale ? " (cached)" : ""):")
             let now = s.generatedAt
-            func limit(_ name: String, _ w: LimitWindow?, _ proj: Projection?) {
+            func limit(_ name: String, _ w: LimitWindow?, _ proj: Projection?, weekly: LimitWindow? = nil) {
                 guard let w else { return }
                 var v = String(format: "%.0f%%", w.utilization)
                 if let r = w.resetsAt { v += "  (resets in \(Fmt.countdown(to: r, from: now)))" }
                 line(name, v)
-                if let note = limitNote(w, proj, now: now) { line("", note) }
+                if let note = limitNote(w, proj, weekly: weekly, now: now) { line("", note) }
             }
             if l.hasData {
                 let sp = Projection.compute(points: UsageHistory.sessionPoints(), resetsAt: l.session5h?.resetsAt, now: now)
@@ -97,7 +99,7 @@ enum CLI {
                 } ?? 0
                 let wp = l.weekly7d.map { Projection.paced(util: $0.utilization, resetsAt: $0.resetsAt,
                                                            windowSeconds: 7 * 24 * 3600, now: now, credited: credited) }
-                limit("Session 5h", l.session5h, sp)
+                limit("Session 5h", l.session5h, sp, weekly: l.weekly7d)
                 limit("Weekly 7d", l.weekly7d, wp)
                 for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now,
                                                   restartedAt: weekRestartedAt(l)) {

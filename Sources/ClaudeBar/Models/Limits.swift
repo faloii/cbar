@@ -15,6 +15,9 @@ struct LimitWindow: Codable, Equatable {
         guard let r = resetsAt else { return false }
         return r <= now
     }
+
+    /// Used up and not reset yet: blocking right now.
+    func isFull(asOf now: Date) -> Bool { utilization >= 100 && !expired(asOf: now) }
 }
 
 /// A weekly cap on one model family, on top of — not instead of — the all-model
