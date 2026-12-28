@@ -1230,6 +1230,42 @@ final class AdviceTests: XCTestCase {
         XCTAssertFalse(tips.contains { $0.kind == .sessionImbalance })
     }
 
+    func testFullSessionSaysBlockedWhateverThePace() {
+        func pace(_ v: PaceVerdict, _ rate: Double, _ ttf: TimeInterval?, resetIn: TimeInterval = 9720) -> Projection {
+            Projection(ratePerHour: rate, timeToFull: ttf, secondsToReset: resetIn, verdict: v)
+        }
+        // A light last session normally adds "지금 세션은 아직 N%밖에 안 썼으니 편하게 쓰세요".
+        let recaps = [SessionCoach.Recap(peak: 99, endedAt: 99), SessionCoach.Recap(peak: 20, endedAt: 15)]
+        func texts(_ p: Projection, recaps: [SessionCoach.Recap] = []) -> [String] {
+            Advice.compute(session: p, weekly: nil, sessionUtil: 100, weeklyUtil: 40, models: [],
+                           warnThreshold: 80, now: now, recentSessionRecaps: recaps).map(\.text)
+        }
+        // Just filled up the last 45 min still read as a burn; after that nothing moves.
+        for p in [pace(.atRisk, 30, 0), pace(.idle, 0, nil), pace(.measuring, 0, nil)] {
+            XCTAssertEqual(texts(p), ["세션 한도를 다 썼어요. 리셋(2h 42m 뒤)까지 막혀요."])
+            XCTAssertFalse(texts(p, recaps: recaps).joined().contains("편하게 쓰세요"))
+        }
+        // Close to the reset: said once, not again as "리셋 10m 전".
+        XCTAssertEqual(texts(pace(.idle, 0, nil, resetIn: 600)), ["세션 한도를 다 썼어요. 리셋(10m 뒤)까지 막혀요."])
+    }
+
+    func testFullWeeklySaysBlockedAndSilencesTheSession() {
+        let wk = Projection(ratePerHour: 0.7, timeToFull: 0, secondsToReset: 32 * 3600, verdict: .atRisk)
+        let fast = Projection(ratePerHour: 40, timeToFull: 1800, secondsToReset: 7200, verdict: .atRisk)
+        let nearReset = Projection(ratePerHour: 3, timeToFull: 99999, secondsToReset: 600, verdict: .safe, projectedAtReset: 92)
+        func texts(_ s: Projection, _ util: Double, _ w: Projection) -> [String] {
+            Advice.compute(session: s, weekly: w, sessionUtil: util, weeklyUtil: 100, models: [],
+                           warnThreshold: 80, now: now).map(\.text)
+        }
+        // A session about to fill, about to reset, or full too: the week is what blocks.
+        for (s, util) in [(fast, 70.0), (nearReset, 90), (fast, 100)] {
+            XCTAssertEqual(texts(s, util, wk), ["주간 한도를 다 썼어요. 리셋(1d 8h 뒤)까지 막혀요."])
+        }
+        // Both full, but the week resets first: the session is the longer wait.
+        let ending = Projection(ratePerHour: 0.7, timeToFull: 0, secondsToReset: 3600, verdict: .atRisk)
+        XCTAssertEqual(texts(fast, 100, ending), ["세션 한도를 다 썼어요. 리셋(2h 0m 뒤)까지 막혀요."])
+    }
+
     func testCapsAtThreeTips() {
         let atRisk = Projection(ratePerHour: 40, timeToFull: 600, secondsToReset: 7200, verdict: .atRisk)
         let models = [model("Opus 4.8", total: 500_000, requests: 5, cost: 300),
@@ -1900,6 +1936,20 @@ final class LimitAlertsTests: XCTestCase {
         let late = eval(weekly: win(91), wp: risk(fullIn: 3, resetIn: 5), state: &s2)
         XCTAssertFalse(late.contains { $0.id == "risk-weekly" })
         XCTAssertTrue(late.contains { $0.id == "weekly-tier-90" })
+    }
+
+    func testWeeklyRiskStaysQuietOnceFull() {
+        var s = LimitAlertState()
+        let resetIn: TimeInterval = 32 * 3600
+        func paced(_ util: Double) -> Projection {
+            Projection.paced(util: util, resetsAt: now.addingTimeInterval(resetIn), windowSeconds: 7 * 86400, now: now)
+        }
+        XCTAssertEqual(paced(100).verdict, .atRisk)   // "full in 0s", which read as "약 <1m 뒤"
+        let full = eval(weekly: win(100, resetIn: resetIn), wp: paced(100), state: &s)
+        XCTAssertFalse(full.contains { $0.id == "risk-weekly" })
+        XCTAssertTrue(full.contains { $0.id == "blocked" })
+        // The full tick didn't use the warning up: rescaled to 90% at the same pace, it fires.
+        XCTAssertTrue(eval(weekly: win(90, resetIn: resetIn), wp: paced(90), state: &s).contains { $0.id == "risk-weekly" })
     }
 
     func testCLINoteForAFullWindowSaysBlocked() {

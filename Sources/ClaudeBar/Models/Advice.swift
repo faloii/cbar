@@ -2,7 +2,7 @@ import Foundation
 
 /// One piece of dynamic, situational guidance shown in the popover.
 struct AdviceTip: Identifiable, Equatable {
-    enum Kind { case sessionPacing, resetImminent, headroom, contextHeavy, sessionImbalance, weeklyDefer, costModel, watch, healthy, burnAnomaly, cacheEfficiencyTrend, adviceWorked, modelCap }
+    enum Kind { case sessionPacing, resetImminent, headroom, contextHeavy, sessionImbalance, weeklyDefer, costModel, watch, healthy, burnAnomaly, cacheEfficiencyTrend, adviceWorked, modelCap, blocked }
     enum Level { case good, info, warn, critical }
 
     let kind: Kind
@@ -37,6 +37,9 @@ enum Advice {
         func longDur(_ s: TimeInterval?) -> String {
             s.map { Fmt.mediumCountdown(to: now.addingTimeInterval($0), from: now) } ?? "?"
         }
+        func untilReset(_ reset: Date?) -> String {
+            reset.map { "리셋(\(longDur($0.timeIntervalSince(now))) 뒤)까지" } ?? "리셋까지"
+        }
         func rate(_ r: Double) -> String { r >= 10 ? "\(Int(r.rounded()))%/h" : String(format: "%.1f%%/h", r) }
         // Rough turn estimate from this window's realized burn (requests per util%).
         let totalRequests = models.reduce(0) { $0 + $1.requests }
@@ -54,6 +57,23 @@ enum Advice {
            let saving = v.downshiftSaving, saving >= 0.2 {
             modelLever = " 가벼운 작업이면 \(v.model) 대신 \(to)로 바꿔도 돼요(그 몫의 한도 소모 약 \(Int((saving * 100).rounded()))%↓)."
         }
+
+        // 0) A limit that's already full: no pace left to warn about, only when it comes
+        //    back. Same pick as the "blocked" alert (both full → the later reset).
+        func window(_ util: Double?, _ p: Projection?) -> LimitWindow? {
+            util.map { LimitWindow(utilization: $0, resetsAt: p?.secondsToReset.map { now.addingTimeInterval($0) }) }
+        }
+        let weeklyFull = (weeklyUtil ?? 0) >= 100
+        let blocked = weeklyFull || (sessionUtil ?? 0) >= 100
+        if blocked {
+            let (name, reset) = LimitAlerts.blockingReset(session: window(sessionUtil, session),
+                                                          weekly: window(weeklyUtil, weekly))
+            tips.append(AdviceTip(kind: .blocked, level: .critical, icon: "nosign",
+                text: "\(name) 한도를 다 썼어요. \(untilReset(reset)) 막혀요."))
+        }
+        // While blocked, the session rules below ("이 속도면…", "조금만 버티면…",
+        // "편하게 쓰세요") would all be wrong, so they get nothing to go on.
+        let session = blocked ? nil : session
 
         // 1) Session over-pace — quantified: when you hit the wall, roughly how many
         //    turns that is, and the exact rate you'd need to drop to to survive.
@@ -132,9 +152,8 @@ enum Advice {
             let m = c.cap.model
             let u = c.cap.window.utilization
             if u >= 100 {
-                let until = c.cap.window.resetsAt.map { "리셋(\(longDur($0.timeIntervalSince(now))) 뒤)까지" } ?? "리셋까지"
                 tips.append(AdviceTip(kind: .modelCap, level: .critical, icon: "nosign",
-                    text: "\(m) 전용 한도를 다 썼어요. \(until) \(m) 모델은 못 써요. "
+                    text: "\(m) 전용 한도를 다 썼어요. \(untilReset(c.cap.window.resetsAt)) \(m) 모델은 못 써요. "
                         + "다른 모델은 주간 한도 안에서 계속 쓸 수 있어요."))
             } else {
                 let atRisk = c.projection.verdict == .atRisk
@@ -160,7 +179,7 @@ enum Advice {
         // threshold used to produce NO weekly tip at all, leaving the card empty
         // enough to fall through to the "더 써도 됩니다" healthy line — while the
         // ring, menu bar and notification all said the week would run out.
-        if let wu = weeklyUtil, weeklyBinding {
+        if let wu = weeklyUtil, weeklyBinding, !weeklyFull {
             if weekly?.verdict == .atRisk {
                 tips.append(AdviceTip(kind: .weeklyDefer, level: .warn, icon: "calendar.badge.exclamationmark",
                     text: "주간 한도 \(Int(wu.rounded()))% — 지금 추세면 리셋(\(longDur(weekly?.secondsToReset)) 뒤) 전에 바닥나요. "

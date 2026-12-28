@@ -141,12 +141,12 @@ enum LimitAlerts {
         func risk(_ p: Projection?, name: String, key: String, horizon: TimeInterval,
                   minBlocked: TimeInterval, flag: inout Bool) {
             guard let p = p else { return }
-            if p.verdict == .atRisk, !flag, (p.timeToFull ?? 0) <= horizon,
+            // ttf 0 = already full: that's the "blocked" alert's news, not "곧 소진".
+            if p.verdict == .atRisk, !flag, let ttf = p.timeToFull, ttf > 0, ttf <= horizon,
                (p.blockedBy ?? .infinity) >= minBlocked {
                 flag = true
-                let full = p.timeToFull.map(countdown) ?? "곧"
                 out.append(LimitAlert(id: "risk-\(key)", title: "\(name) 한도 곧 소진",
-                    body: "이 속도면 약 \(full) 뒤 \(name) 한도가 찹니다. 잠깐 쉬거나 천천히 쓰세요."))
+                    body: "이 속도면 약 \(countdown(ttf)) 뒤 \(name) 한도가 찹니다. 잠깐 쉬거나 천천히 쓰세요."))
             } else if clearlySafe(p) { flag = false }
         }
         risk(weeklyProjection, name: "주간", key: "weekly", horizon: weeklyRiskHorizon,
