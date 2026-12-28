@@ -74,6 +74,11 @@ enum LimitAlerts {
     /// heads-up stays quiet (seen: "3h 27m 뒤 소진" with the reset 5 min after that).
     /// The imminent warning still fires.
     static let minBlockedForHeadsUp: TimeInterval = 15 * 60
+    /// The weekly counterpart: an average pace that fills up within hours of the reset
+    /// sits right on the line, so the warning comes and goes (seen: "1d 13h 뒤 소진",
+    /// 2h 34m before the reset, safe again by morning). The 90% tier and the blocked
+    /// alert still fire.
+    static let minWeeklyBlockForHeadsUp: TimeInterval = 6 * 3600
     /// Minimum gap before the same alert id may fire again. The re-arm margin
     /// absorbs most burn-rate noise, but a projection flipping between the burst and
     /// paced estimate can still re-arm within minutes (seen: risk-weekly 3× in 1h).
@@ -133,16 +138,19 @@ enum LimitAlerts {
 
         // 1) Trajectory — fires earlier than a static %: you can be at 60% but
         //    burning so fast you'll hit 100% before the reset.
-        func risk(_ p: Projection?, name: String, key: String, horizon: TimeInterval, flag: inout Bool) {
+        func risk(_ p: Projection?, name: String, key: String, horizon: TimeInterval,
+                  minBlocked: TimeInterval, flag: inout Bool) {
             guard let p = p else { return }
-            if p.verdict == .atRisk, !flag, (p.timeToFull ?? 0) <= horizon {
+            if p.verdict == .atRisk, !flag, (p.timeToFull ?? 0) <= horizon,
+               (p.blockedBy ?? .infinity) >= minBlocked {
                 flag = true
                 let full = p.timeToFull.map(countdown) ?? "곧"
                 out.append(LimitAlert(id: "risk-\(key)", title: "\(name) 한도 곧 소진",
                     body: "이 속도면 약 \(full) 뒤 \(name) 한도가 찹니다. 잠깐 쉬거나 천천히 쓰세요."))
             } else if clearlySafe(p) { flag = false }
         }
-        risk(weeklyProjection, name: "주간", key: "weekly", horizon: weeklyRiskHorizon, flag: &state.weeklyRisk)
+        risk(weeklyProjection, name: "주간", key: "weekly", horizon: weeklyRiskHorizon,
+             minBlocked: minWeeklyBlockForHeadsUp, flag: &state.weeklyRisk)
 
         // 1b) Session trajectory, split by urgency around the user's lead time:
         //     • beyond the lead time → an early heads-up ("곧 소진")

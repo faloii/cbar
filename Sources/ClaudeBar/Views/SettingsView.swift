@@ -129,7 +129,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
 
                 Toggle("큰 대화의 캐시가 곧 만료되면 알림", isOn: $store.notifyCacheExpiry)
-                Text("20만 토큰 넘는 대화를 1시간(일부는 5분) 넘게 쉬면 캐시가 만료돼, 이어갈 때 대화 전체를 다시 캐시에 씁니다. 만료 10분 전에 한 번 알려줘요 — 곧 돌아올 거면 한 마디 보내 두면 유지되고, 오래 비울 거면 새 대화가 낫습니다.")
+                Text("20만 토큰 넘는 대화를 1시간(일부는 5분) 넘게 쉬면 캐시가 만료돼, 이어갈 때 대화 전체를 다시 캐시에 씁니다. 만료 10분 전에 한 번 알려줘요 — 곧 돌아올 거면 한 마디 보내 두면 유지되고, 오래 비울 거면 새 대화가 낫습니다. 기본은 꺼져 있고, 꺼 두면 배너 없이 ‘최근 알림’ 카드에만 남아요.")
                     .font(.caption).foregroundStyle(.secondary)
 
                 Toggle("가벼운 대화인데 상위 모델이면 모델 전환 제안", isOn: $store.notifyModelDownshift)

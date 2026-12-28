@@ -99,13 +99,14 @@ extension UsageStore {
     }
 
     /// Heads-up shortly before a big conversation's prompt cache expires, plus the
-    /// timer that wakes us for it. Only acts on a FRESH scan: a carried-over snapshot
+    /// timer that wakes us for it. A banner only if `notifyCacheExpiry` is on, else
+    /// just an entry in the in-app list. Only acts on a FRESH scan: a carried-over snapshot
     /// could still show the turn from 50 minutes ago while the user has been typing
     /// all along — the timer forces that scan right before deciding.
     func processCacheExpiry() {
         cacheExpiryTimer?.invalidate()
         cacheExpiryTimer = nil
-        guard notifyCacheExpiry, let s = cacheExpiry else { return }
+        guard let s = cacheExpiry else { return }
         let now = Date()
         let fresh = snapshot.sessionLogsScannedAt.map { now.timeIntervalSince($0) < 120 } ?? false
         let key = "\(snapshot.currentSessionId)@\(Int(s.expiresAt.timeIntervalSince1970))"
@@ -113,10 +114,13 @@ extension UsageStore {
             cacheExpiryNotifiedKey = key
             let project = snapshot.recentSessions.first { $0.sessionId == snapshot.currentSessionId }?.project
             let what = project.map { "‘\($0)’ 대화" } ?? "지금 대화"
-            Notifier.notify(
-                title: "대화 캐시 \(Fmt.countdown(to: s.expiresAt, from: now)) 뒤 만료",
-                body: "\(what)(~\(Fmt.tokens(s.contextTokens)))를 곧 이어갈 거면 그 전에 한 마디 보내 두세요 — 만료 뒤에 이어가면 컨텍스트 전체를 캐시에 다시 써요. 오래 비울 거면 /compact 하거나 다음엔 새 대화로 시작하세요.",
-                id: "cache-expiry", urgency: .nudge, category: .limit)
+            let title = "대화 캐시 \(Fmt.countdown(to: s.expiresAt, from: now)) 뒤 만료"
+            let body = "\(what)(~\(Fmt.tokens(s.contextTokens)))를 곧 이어갈 거면 그 전에 한 마디 보내 두세요 — 만료 뒤에 이어가면 컨텍스트 전체를 캐시에 다시 써요. 오래 비울 거면 /compact 하거나 다음엔 새 대화로 시작하세요."
+            if notifyCacheExpiry {
+                Notifier.notify(title: title, body: body, id: "cache-expiry", urgency: .nudge, category: .limit)
+            } else {
+                NotificationLog.append(id: "cache-expiry", title: title, body: body, at: now)
+            }
             return
         }
         // Wake ~10 min before expiry (if that's still ahead) to rescan and decide.

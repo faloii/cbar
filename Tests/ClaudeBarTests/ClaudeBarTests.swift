@@ -1826,7 +1826,7 @@ final class LimitAlertsTests: XCTestCase {
 
     func testWeeklyTrajectoryFiresOnceThenReArms() {
         var s = LimitAlertState()
-        let atRisk = Projection(ratePerHour: 5, timeToFull: 3600, secondsToReset: 7200, verdict: .atRisk, projectedAtReset: 110)
+        let atRisk = Projection(ratePerHour: 5, timeToFull: 12 * 3600, secondsToReset: 24 * 3600, verdict: .atRisk, projectedAtReset: 110)
         let out = eval(weekly: win(60), wp: atRisk, state: &s)
         XCTAssertTrue(out.contains { $0.id == "risk-weekly" })
         // Silent on the next tick while still at risk (rising-edge).
@@ -1847,7 +1847,7 @@ final class LimitAlertsTests: XCTestCase {
     // projected-at-reset utilization to clear a real margin below 100%.
     func testWeeklyTrajectoryDoesNotRefireOnMomentaryDip() {
         var s = LimitAlertState()
-        let atRisk = Projection(ratePerHour: 5, timeToFull: 3600, secondsToReset: 7200, verdict: .atRisk, projectedAtReset: 108)
+        let atRisk = Projection(ratePerHour: 5, timeToFull: 12 * 3600, secondsToReset: 24 * 3600, verdict: .atRisk, projectedAtReset: 108)
         XCTAssertTrue(eval(weekly: win(60), wp: atRisk, state: &s).contains { $0.id == "risk-weekly" })
         // Momentary dip: verdict flips to .safe but the projected outcome barely
         // moved (95%, still within the margin) — must not re-arm.
@@ -1855,6 +1855,35 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertFalse(eval(weekly: win(60), wp: dip, state: &s).contains { $0.id == "risk-weekly" })
         // Pace resumes → must not refire since the flag never re-armed.
         XCTAssertFalse(eval(weekly: win(61), wp: atRisk, state: &s).contains { $0.id == "risk-weekly" })
+    }
+
+    /// 12-27: "1d 13h 뒤 소진" when that was only 2h 34m before the reset.
+    func testWeeklyRiskStaysQuietWhenTheBlockWouldBeShort() {
+        func risk(fullIn: Double, resetIn: Double) -> Projection {
+            Projection(ratePerHour: 1.1, timeToFull: fullIn * 3600, secondsToReset: resetIn * 3600,
+                       verdict: .atRisk, projectedAtReset: 103)
+        }
+        var s = LimitAlertState()
+        XCTAssertFalse(eval(weekly: win(58), wp: risk(fullIn: 37, resetIn: 39.5), state: &s).contains { $0.id == "risk-weekly" })
+        // Burning faster, the block grows: it wasn't used up by the quiet tick.
+        XCTAssertTrue(eval(weekly: win(62), wp: risk(fullIn: 24, resetIn: 30), state: &s).contains { $0.id == "risk-weekly" })
+        // Short block or not, the 90% tier still warns.
+        var s2 = LimitAlertState()
+        let late = eval(weekly: win(91), wp: risk(fullIn: 3, resetIn: 5), state: &s2)
+        XCTAssertFalse(late.contains { $0.id == "risk-weekly" })
+        XCTAssertTrue(late.contains { $0.id == "weekly-tier-90" })
+    }
+
+    func testCLINoteForAFullWindowSaysBlocked() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), reset = now.addingTimeInterval(32 * 3600)
+        func note(_ util: Double) -> String? {
+            CLI.limitNote(LimitWindow(utilization: util, resetsAt: reset),
+                          Projection.paced(util: util, resetsAt: reset, windowSeconds: 7 * 86400, now: now), now: now)
+        }
+        XCTAssertEqual(note(100), "full — blocked until reset ⚠")
+        XCTAssertTrue(note(97)?.contains("full in") ?? false, note(97) ?? "nil")
+        // A cap that isn't the binding limit gets no pace, so no note either.
+        XCTAssertNil(CLI.limitNote(LimitWindow(utilization: 100, resetsAt: reset), nil, now: now))
     }
 
     func testSessionRiskDoesNotRefireOnMomentaryDip() {

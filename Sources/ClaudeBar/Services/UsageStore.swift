@@ -196,10 +196,11 @@ final class UsageStore: ObservableObject {
     @AppStorage("notifyModelDownshift") var notifyModelDownshift: Bool = false {
         didSet { objectWillChange.send() }
     }
-    /// Heads-up ~10 min before a big conversation's prompt cache expires (see
-    /// `CacheExpiry`). On by default: it targets the single biggest avoidable cost
-    /// measured in real logs, and fires at most once per idle stretch.
-    @AppStorage("notifyCacheExpiry") var notifyCacheExpiry: Bool = true {
+    /// Banner ~10 min before a big conversation's prompt cache expires (see
+    /// `CacheExpiry`). Off by default: it was 9 of the last 20 alerts, and none of the
+    /// 8 that could be matched to a log got the conversation resumed in time. While
+    /// off, the heads-up only goes to the in-app "최근 알림" list.
+    @AppStorage("notifyCacheExpiry") var notifyCacheExpiry: Bool = false {
         didSet { objectWillChange.send() }
     }
     /// When the downshift suggestion last fired — persisted so the rising-edge state

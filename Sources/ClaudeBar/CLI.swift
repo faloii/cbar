@@ -49,11 +49,19 @@ enum CLI {
         BurnBasis(rawValue: UserDefaults.standard.string(forKey: "burnBasis") ?? "") ?? .cost
     }
 
-    /// Short human-readable burn-rate note for the CLI, or nil to print nothing.
     private static func weekRestartedAt(_ l: LimitsSnapshot) -> Date? {
         l.weekly7d?.resetsAt.flatMap { PlanFitSignal.restartedAt(samples: WeeklyHistory.load(), resetsAt: $0) }
     }
 
+    /// The pace note under one limit, or nil to print nothing. A full window has no
+    /// pace left to report ("full in <1m") — same rule as the popover's `ProjectionLine`.
+    static func limitNote(_ w: LimitWindow, _ p: Projection?, now: Date) -> String? {
+        guard let p else { return nil }
+        if w.utilization >= 100, !w.expired(asOf: now) { return "full — blocked until reset ⚠" }
+        return projectionNote(p, now: now)
+    }
+
+    /// Short human-readable burn-rate note for the CLI, or nil to print nothing.
     private static func projectionNote(_ p: Projection, now: Date) -> String? {
         func rate() -> String { p.ratePerHour >= 10 ? "\(Int(p.ratePerHour.rounded()))%/h" : String(format: "%.1f%%/h", p.ratePerHour) }
         switch p.verdict {
@@ -80,7 +88,7 @@ enum CLI {
                 var v = String(format: "%.0f%%", w.utilization)
                 if let r = w.resetsAt { v += "  (resets in \(Fmt.countdown(to: r, from: now)))" }
                 line(name, v)
-                if let p = proj, let note = projectionNote(p, now: now) { line("", note) }
+                if let note = limitNote(w, proj, now: now) { line("", note) }
             }
             if l.hasData {
                 let sp = Projection.compute(points: UsageHistory.sessionPoints(), resetsAt: l.session5h?.resetsAt, now: now)
@@ -96,7 +104,11 @@ enum CLI {
                     let sc = c.cap
                     // Its pace only matters when it stops before the weekly limit does.
                     limit("Weekly \(sc.model)", sc.window, c.bindsFirst ? c.projection : nil)
-                    if c.bindsFirst { line("", "runs out before the weekly limit — \(sc.model) stops first") }
+                    if c.bindsFirst {
+                        line("", sc.window.utilization >= 100
+                             ? "\(sc.model) only — other models can still use the weekly limit"
+                             : "runs out before the weekly limit — \(sc.model) stops first")
+                    }
                     if let a = sc.allowancePctOfWeekly {
                         line("", "cap: \(Int(a.rounded()))% of weekly"
                              + (sc.usedPctOfWeekly.map { ", used \(Int($0.rounded()))% of weekly" } ?? ""))

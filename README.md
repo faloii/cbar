@@ -83,7 +83,9 @@ Plus an **optional live fetch** of your real plan limits (see
   popover. Quiet hours + an ad-hoc 2h snooze suppress notifications on demand (the
   menu-bar icon and popover still show real state).
 - **최근 알림 (Notification history)** — opt-in card listing the last few notifications
-  CBar posted, a safety net for passive ones you might not have seen banner for.
+  CBar posted, a safety net for passive ones you might not have seen banner for. The
+  heads-up before a big conversation's prompt cache expires shows up only here unless you
+  turn on its banner in Settings.
 - **Burn anomaly nudge** — "burning unusually fast today, for you": compares today's
   pace against *your own* trailing daily-cost median (not a fixed threshold), so a heavy
   user's normal day doesn't trip it and a light user's normal day never does either.
