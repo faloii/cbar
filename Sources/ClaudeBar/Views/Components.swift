@@ -478,11 +478,12 @@ struct PaceLine: View {
             return ("", .secondary, "")
         }
         let measured = projection?.ratePerHour ?? 0
-        // All of this is about the session. In a tight week its room or good pace would
-        // read as an all-clear under a badge warning about the week.
+        // Under a badge saying "한도에 가까워요", room to spare reads as an all-clear. And as
+        // all of this is about the session, so does its good pace in a tight week.
+        let near = weeklyBinding || RiskTier.forFraction(window.utilization / 100) == .danger
         switch projection?.verdict {
         case .idle:
-            return ("지금은 거의 안 쓰는 중" + (weeklyBinding ? "" : " — 리셋까지 여유 있어요"), .primary, "pause")
+            return ("지금은 거의 안 쓰는 중" + (near ? "" : " — 리셋까지 여유 있어요"), .primary, "pause")
         case .measuring, .none:
             // Can't judge the pace yet; WorkTimeLine + 추이 차트가 대신 보여줍니다.
             return ("", .secondary, "")
@@ -491,7 +492,6 @@ struct PaceLine: View {
         case .safe:
             if measured > rec * 1.25 { return ("살짝 빠른 편 — 이대로도 괜찮지만 늦추면 더 여유로워요", .orange, "hare") }
             if measured < rec * 0.6 {
-                let near = weeklyBinding || RiskTier.forFraction(window.utilization / 100) == .danger
                 return ("여유롭게 쓰는 중 — " + (near ? "세션은 이대로면" : "더 써도") + " 리셋 전엔 안 막혀요",
                         .primary, "tortoise")
             }

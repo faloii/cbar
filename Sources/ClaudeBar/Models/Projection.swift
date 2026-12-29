@@ -77,6 +77,9 @@ struct WindowRisk: Equatable {
     /// The pace verdict alone reaches `tier` (vs. raw usage alone) — decides whether
     /// the headline says "이 속도면…" or just states how much is used.
     let paceDriven: Bool
+    /// Whether the pace can be judged yet — a week's can't for its first 6h, and until
+    /// then nothing may say it lasts.
+    let paceKnown: Bool
     let utilization: Double
     /// Already used up: there's no pace left to warn about.
     var isFull: Bool { utilization >= 100 }
@@ -86,6 +89,7 @@ struct WindowRisk: Equatable {
         let tier = max(RiskTier.forFraction(min(1, max(0, utilization / 100))), pace)
         self.tier = tier
         self.paceDriven = tier != .safe && pace >= tier
+        self.paceKnown = projection.map { $0.verdict != .measuring } ?? false
         self.utilization = utilization
     }
 }
@@ -110,7 +114,9 @@ enum PlanStatus {
             return (.danger, "\(names(fullCaps)) 한도를 다 썼어요. 다른 모델은 쓸 수 있어요")
         }
         let lead = fullCaps.isEmpty ? "" : "\(names(fullCaps)) 한도는 다 썼고, "
-        guard tier != .safe else { return (.safe, "지금 페이스면 오늘·이번 주 안 막혀요") }
+        guard tier != .safe else {
+            return (.safe, weekly?.paceKnown == true ? "지금 페이스면 오늘·이번 주 안 막혀요" : "지금 페이스면 오늘은 안 막혀요")
+        }
         let worst = named.filter { $0.1.tier == tier }
         // Blame the pace only when the pace is what put it here — a 72% window used at
         // a perfectly fine rate is "used a lot", not "going too fast" (the line under
@@ -177,11 +183,11 @@ struct Projection: Equatable {
         if let sinceRestart = startedAt.map({ now.timeIntervalSince($0) }), sinceRestart >= pacedMinElapsed {
             elapsed = min(elapsed, sinceRestart)
         }
-        guard util > 0 else {
-            return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .idle)
-        }
         guard elapsed >= pacedMinElapsed else {   // too early in the bucket to judge a pace
             return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .measuring)
+        }
+        guard util > 0 else {
+            return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .idle)
         }
         let ratePerHour = (util + credited) / (elapsed / 3600)
         let timeToFull = ratePerHour > 0 ? (max(0, 100 - util) / ratePerHour) * 3600 : nil

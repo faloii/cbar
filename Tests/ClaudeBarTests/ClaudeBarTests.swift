@@ -272,6 +272,29 @@ final class PlanStatusTests: XCTestCase {
     func testSafeHeadline() {
         let h = PlanStatus.headline(session: WindowRisk(utilization: 20, projection: calm, imminentWindow: 3600), weekly: nil)
         XCTAssertEqual(h.tier, .safe)
+        XCTAssertEqual(h.text, "지금 페이스면 오늘은 안 막혀요")   // no weekly reading, nothing to say about the week
+    }
+
+    /// "이번 주 안 막혀요" stood right above "주간 · 측정 중…" for the first 6h of a week.
+    func testSafeHeadlineNamesTheWeekOnlyOnceItsPaceIsKnown() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func headline(_ util: Double, after hours: Double, rise: Double = 0) -> (tier: RiskTier, text: String) {
+            let p = Projection.combinedWeekly(points: [(now.addingTimeInterval(-2400), util - rise), (now, util)], util: util,
+                                              resetsAt: now.addingTimeInterval((7 * 24 - hours) * 3600),
+                                              windowSeconds: 7 * 86400, now: now)
+            return PlanStatus.headline(session: WindowRisk(utilization: 20, projection: calm, imminentWindow: 3600),
+                                       weekly: WindowRisk(utilization: util, projection: p, imminentWindow: 86400))
+        }
+        for util in [0.0, 3, 40] {
+            for hours in [0.0, 1, 5.9] {
+                XCTAssertEqual(headline(util, after: hours).tier, .safe)
+                XCTAssertEqual(headline(util, after: hours).text, "지금 페이스면 오늘은 안 막혀요")
+            }
+        }
+        for util in [0.0, 3] { XCTAssertEqual(headline(util, after: 6).text, "지금 페이스면 오늘·이번 주 안 막혀요") }
+        // A warning needs no whole-week pace.
+        XCTAssertEqual(headline(88, after: 3).text, "주간 88% 사용 — 한도에 가까워요")
+        XCTAssertTrue(headline(20, after: 3, rise: 10).text.hasPrefix("주간이 이 속도면"))
     }
 
     func testHighUsageAtCalmPaceStatesUsageNotPace() {
@@ -407,10 +430,12 @@ final class ProjectionTests: XCTestCase {
     func testPacedTooEarlyIsMeasuring() {
         // Only 3h into the week — too early to project a pace, or to call it safe.
         let week: TimeInterval = 7 * 24 * 3600
-        let p = Projection.paced(util: 40, resetsAt: t.addingTimeInterval(week - 3 * 3600),
-                                 windowSeconds: week, now: t)
-        XCTAssertEqual(p.verdict, .measuring)
-        XCTAssertNil(p.projectedAtReset)
+        for util in [0.0, 40] {
+            let p = Projection.paced(util: util, resetsAt: t.addingTimeInterval(week - 3 * 3600),
+                                     windowSeconds: week, now: t)
+            XCTAssertEqual(p.verdict, .measuring)
+            XCTAssertNil(p.projectedAtReset)
+        }
     }
 
     func testProjectedAtResetShowsHeadroom() {
@@ -2123,7 +2148,7 @@ final class LimitAlertsTests: XCTestCase {
             return (ProjectionLine(tag: "주간", window: w, projection: p, now: now).state.text,
                     CLI.limitNote(w, p, caution: CLI.cautions(session: session, sp, weekly: w, p, now: now).weekly, now: now))
         }
-        for util in [3.0, 12, 40] {
+        for util in [0.0, 3, 12, 40] {
             for hours in [1.0, 5.9] {
                 XCTAssertEqual(notes(util, after: hours).app, "측정 중…")
                 XCTAssertEqual(notes(util, after: hours).cli, "↗ measuring rate…")
@@ -2137,7 +2162,7 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertEqual(notes(3, after: 6).app, "▲ 0.5%/h · 리셋 때 ~84% · 16% 여유")
         XCTAssertEqual(notes(3, after: 6).cli, "↗ 0.5%/h · lasts past reset")
         XCTAssertTrue(notes(40, after: 6).app.contains("후 소진"))
-        XCTAssertEqual(notes(0, after: 1).app, "사용 없음")
+        XCTAssertEqual(notes(0, after: 6).app, "사용 없음")
     }
 
     /// 95% used and resting: the badge says "한도에 가까워요", so no "안 막힘" from a pace
@@ -2172,6 +2197,9 @@ final class LimitAlertsTests: XCTestCase {
         // "더 써도" isn't for a nearly full session either, even on a light measured pace.
         XCTAssertEqual(state(88, rise: 2, resetIn: 3600).pace, "여유롭게 쓰는 중 — 세션은 이대로면 리셋 전엔 안 막혀요")
         XCTAssertEqual(state(60, rise: 2, resetIn: 3600).pace, "여유롭게 쓰는 중 — 더 써도 리셋 전엔 안 막혀요")
+        // Nor does resting near the limit mean room to spare.
+        XCTAssertEqual(state(88, rise: 0, resetIn: 1800).pace, "지금은 거의 안 쓰는 중")
+        XCTAssertEqual(state(84, rise: 0, resetIn: 1800).pace, "지금은 거의 안 쓰는 중 — 리셋까지 여유 있어요")
     }
 
     func testWeekMayEndFirst() {
