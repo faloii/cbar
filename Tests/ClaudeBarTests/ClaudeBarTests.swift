@@ -1990,8 +1990,15 @@ final class LimitAlertsTests: XCTestCase {
             } ?? false
             var s = LimitAlertState()
             let pill = SessionCoach.efficiency(util: su, projection: sp, weeklyBinding: binding, weekMayEndFirst: endsFirst)
-            return [WorkTimeLine(window: session, projection: sp, now: now, weeklyBinding: binding,
-                                 weekly: weekly, weekMayEndFirst: endsFirst).state.text,
+            let line = WorkTimeLine(window: session, projection: sp, now: now, weeklyBinding: binding,
+                                    weekly: weekly, weekMayEndFirst: endsFirst).state.text
+            // The CLI names the week exactly when the popover does.
+            let caution = CLI.cautions(session: session, sp, weekly: weekly, wp, now: now)
+            let cli = [CLI.limitNote(session, sp, weekly: weekly, caution: caution.session, now: now),
+                       CLI.limitNote(weekly, wp, caution: caution.weekly, now: now)].map { $0 ?? "" }
+            XCTAssertEqual(cli[0].contains("weekly limit may run out first"), line.hasPrefix("주간 한도 \(Int((100 - wu).rounded(.up)))% 남음"),
+                           "session \(su) (+\(rise), reset in \(resetIn / 60)m), week \(wu): \(line) / \(cli[0])")
+            return [line,
                     PaceLine(window: session, projection: sp, now: now, weeklyBinding: binding,
                              weekMayEndFirst: endsFirst).state.text]
                 + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: warn,
@@ -1999,14 +2006,15 @@ final class LimitAlertsTests: XCTestCase {
                 + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: warn,
                                  now: now).map(\.text)
                 + eval(session: session, weekly: weekly, sp: sp, wp: wp, warn: warn, state: &s).map(\.body)
-                + [pill.showsPill ? pill.label : "", SessionCoach.recapText(recaps[1], weeklyBinding: binding)]
+                + [pill.showsPill ? pill.label : "", SessionCoach.recapText(recaps[1], weeklyBinding: binding)] + cli
         }
         let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면", "여유 낭비"]
         // Blocked by the week: nor is anything about to block, free up, or have room.
-        let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘"]
+        let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘", "lasts past reset"]
         // The line under the rings says the week may go first: nothing beside it says you're fine.
         let weekFirst = "세션 리셋 전에 막힐 수 있어요"
-        let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮", "최적", "양호"]   // not "동안 막혀요"
+        let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮", "최적", "양호",   // not "동안 막혀요"
+                       "lasts past reset"]
         // Below a 90% warn threshold, on a pace that lasts — but the badge already warns.
         for wu in [85.0, 88, 89.4] {
             let wp = Projection.paced(util: wu, resetsAt: now.addingTimeInterval(12 * 3600), windowSeconds: 7 * 86400, now: now)
@@ -2064,14 +2072,14 @@ final class LimitAlertsTests: XCTestCase {
                                        resetsAt: w.resetsAt, weekly: nil, now: now)
             return (WorkTimeLine(window: w, projection: p, now: now).state.text,
                     PaceLine(window: w, projection: p, now: now).state.text,
-                    CLI.limitNote(w, p, isSession: true, now: now),
+                    CLI.limitNote(w, p, caution: CLI.cautions(session: w, p, weekly: nil, nil, now: now).session, now: now),
                     SessionCoach.efficiency(util: util, projection: p).showsPill)
         }
         for (util, rise) in [(95.0, 0.0), (95, 1), (90, 0), (86, 1)] {
             let s = state(util, rise: rise, resetIn: 2 * 3600)
             XCTAssertEqual(s.line, "세션 한도 \(Int(100 - util))% 남음 · 리셋 전에 막힐 수 있어요")
             XCTAssertEqual(s.pace, "")
-            XCTAssertEqual(s.cli, rise > 0 ? "↗ 1.5%/h · may run out before reset" : "↗ not burning")
+            XCTAssertEqual(s.cli, "↗ \(rise > 0 ? "1.5%/h" : "not burning") · may run out before reset")
             XCTAssertEqual(s.pill, rise == 0)   // "쉬는 중", but no "최적" next to that line
         }
         // What's left lasts even at the pace of the whole session so far.
@@ -2224,6 +2232,36 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertNil(note(40, weekly: 100))
         XCTAssertEqual(note(100, weekly: 100), "full — blocked until reset ⚠")
         XCTAssertEqual(note(40, weekly: 100, weeklyResetIn: -60), "↗ 15%/h · lasts past reset")   // that week is over
+    }
+
+    /// The popover's session line says "주간 한도 5% 남음 · 세션 리셋 전에 막힐 수 있어요";
+    /// the CLI said "lasts past reset" under the session, and under the week itself.
+    func testCLISaysTheWeekMayRunOutFirst() {
+        /// Both notes: a session at 40% that rose by `rise` in 40 min, 3h before its reset.
+        func notes(weekly wu: Double, rise: Double = 4, weeklyResetIn: TimeInterval = 8 * 3600,
+                   weeklyRise: Double = 0) -> [String?] {
+            let session = win(40, resetIn: 3 * 3600), weekly = win(wu, resetIn: weeklyResetIn)
+            func points(_ util: Double, _ rise: Double) -> [(Date, Double)] { [(now.addingTimeInterval(-2400), util - rise), (now, util)] }
+            let sp = Projection.session(points: points(40, rise), resetsAt: session.resetsAt, weekly: weekly, now: now)
+            let wp = Projection.combinedWeekly(points: points(wu, weeklyRise), util: wu, resetsAt: weekly.resetsAt,
+                                               windowSeconds: 7 * 86400, now: now)
+            let caution = CLI.cautions(session: session, sp, weekly: weekly, wp, now: now)
+            return [CLI.limitNote(session, sp, weekly: weekly, caution: caution.session, now: now),
+                    CLI.limitNote(weekly, wp, caution: caution.weekly, now: now)]
+        }
+        XCTAssertEqual(notes(weekly: 95), ["↗ 6.0%/h · weekly limit may run out first", "↗ 0.6%/h · may run out before reset"])
+        XCTAssertEqual(notes(weekly: 95, rise: 0)[0], "↗ not burning · weekly limit may run out first")
+        // On pace to fill the session too, but the week could stop it sooner.
+        XCTAssertEqual(notes(weekly: 95, rise: 20)[0], "↗ 30%/h · full in 2h 0m — weekly limit may run out first ⚠")
+        // A week burning fast right now, as the popover sees it; it already says when.
+        XCTAssertEqual(notes(weekly: 85, weeklyRise: 4), ["↗ 6.0%/h · weekly limit may run out first",
+                                                         "↗ 6.0%/h · full in 2h 30m — 5h 30m before reset ⚠"])
+        // Enough of the week for this session, or a week that resets first: as before.
+        XCTAssertEqual(notes(weekly: 85), ["↗ 6.0%/h · lasts past reset", "↗ 0.5%/h · lasts past reset"])
+        XCTAssertEqual(notes(weekly: 95, weeklyResetIn: 3600)[0], "↗ 6.0%/h · lasts past reset")
+        XCTAssertEqual(notes(weekly: 85, rise: 20)[0], "↗ 30%/h · full in 2h 0m — 1h 0m before reset ⚠")
+        // A full week blocks: nothing to say about the session, nor about "may".
+        XCTAssertEqual(notes(weekly: 100), [nil, "full — blocked until reset ⚠"])
     }
 
     func testSessionRiskDoesNotRefireOnMomentaryDip() {

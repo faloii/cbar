@@ -56,28 +56,43 @@ enum CLI {
     /// The pace note under one limit, or nil to print nothing. A full window has no
     /// pace left to report ("full in <1m") — same rule as the popover's `ProjectionLine`.
     /// Nor has the session while the week (`weekly`) is full: nothing can run.
-    /// `isSession`: a nearly full session after a rest gets no "lasts past reset", as in
-    /// the popover's session line.
-    static func limitNote(_ w: LimitWindow, _ p: Projection?, weekly: LimitWindow? = nil, isSession: Bool = false,
+    /// `caution`: from `cautions`.
+    static func limitNote(_ w: LimitWindow, _ p: Projection?, weekly: LimitWindow? = nil, caution: String? = nil,
                           now: Date) -> String? {
         guard let p else { return nil }
         if w.isFull(asOf: now) { return "full — blocked until reset ⚠" }
         if weekly?.isFull(asOf: now) == true { return nil }
-        let mayEndFirst = isSession && SessionCoach.sessionMayEndFirst(utilization: w.utilization, projection: p)
-        return projectionNote(p, mayEndFirst: mayEndFirst, now: now)
+        return projectionNote(p, caution: caution, now: now)
+    }
+
+    /// What the session and weekly notes say instead of "lasts past reset" when that may
+    /// not hold. By the rules of the popover's session line (`WorkTimeLine`), the week
+    /// first, so the two agree. A week that could run out before the session does can't be
+    /// said to last either.
+    static func cautions(session: LimitWindow?, _ sp: Projection?, weekly: LimitWindow?, _ wp: Projection?,
+                         now: Date) -> (session: String?, weekly: String?) {
+        guard let s = session else { return (nil, nil) }
+        if let w = weekly,
+           let b = SessionCoach.workBudget(session: sp, util: s.utilization, resetsAt: s.resetsAt, now: now),
+           SessionCoach.weekMayEndFirst(weekly: w, projection: wp, within: b.workableSeconds, now: now) {
+            // An at-risk week already says when it runs out.
+            return ("weekly limit may run out first", wp?.verdict == .atRisk ? nil : "may run out before reset")
+        }
+        return (SessionCoach.sessionMayEndFirst(utilization: s.utilization, projection: sp)
+                    ? "may run out before reset" : nil, nil)
     }
 
     /// Short human-readable burn-rate note for the CLI, or nil to print nothing.
-    private static func projectionNote(_ p: Projection, mayEndFirst: Bool, now: Date) -> String? {
+    private static func projectionNote(_ p: Projection, caution: String?, now: Date) -> String? {
         func rate() -> String { p.ratePerHour >= 10 ? "\(Int(p.ratePerHour.rounded()))%/h" : String(format: "%.1f%%/h", p.ratePerHour) }
         switch p.verdict {
         case .measuring: return "↗ measuring rate…"
-        case .idle:      return "↗ not burning"
-        case .safe:      return "↗ \(rate()) · " + (mayEndFirst ? "may run out before reset" : "lasts past reset")
+        case .idle:      return "↗ not burning" + (caution.map { " · \($0)" } ?? "")
+        case .safe:      return "↗ \(rate()) · \(caution ?? "lasts past reset")"
         case .atRisk:
             let full = p.timeToFull.map { Fmt.countdown(to: now.addingTimeInterval($0), from: now) } ?? "?"
             let gap = p.blockedBy.map { Fmt.countdown(to: now.addingTimeInterval($0), from: now) } ?? "?"
-            return "↗ \(rate()) · full in \(full) — \(gap) before reset ⚠"
+            return "↗ \(rate()) · full in \(full) — \(caution ?? "\(gap) before reset") ⚠"
         }
     }
 
@@ -90,22 +105,26 @@ enum CLI {
             print("Plan limits\(l.stale ? " (cached)" : ""):")
             let now = s.generatedAt
             func limit(_ name: String, _ w: LimitWindow?, _ proj: Projection?, weekly: LimitWindow? = nil,
-                       isSession: Bool = false) {
+                       caution: String? = nil) {
                 guard let w else { return }
                 var v = String(format: "%.0f%%", w.utilization)
                 if let r = w.resetsAt { v += "  (resets in \(Fmt.countdown(to: r, from: now)))" }
                 line(name, v)
-                if let note = limitNote(w, proj, weekly: weekly, isSession: isSession, now: now) { line("", note) }
+                if let note = limitNote(w, proj, weekly: weekly, caution: caution, now: now) { line("", note) }
             }
             if l.hasData {
                 let sp = Projection.compute(points: UsageHistory.sessionPoints(), resetsAt: l.session5h?.resetsAt, now: now)
                 let credited = l.weekly7d?.resetsAt.map {
                     PlanFitSignal.creditedPct(samples: WeeklyHistory.load(), resetsAt: $0)
                 } ?? 0
-                let wp = l.weekly7d.map { Projection.paced(util: $0.utilization, resetsAt: $0.resetsAt,
-                                                           windowSeconds: 7 * 24 * 3600, now: now, credited: credited) }
-                limit("Session 5h", l.session5h, sp, weekly: l.weekly7d, isSession: true)
-                limit("Weekly 7d", l.weekly7d, wp)
+                let wp = l.weekly7d.map {
+                    Projection.combinedWeekly(points: UsageHistory.weeklyPoints(), util: $0.utilization,
+                                              resetsAt: $0.resetsAt, windowSeconds: 7 * 24 * 3600, now: now,
+                                              credited: credited)
+                }
+                let caution = cautions(session: l.session5h, sp, weekly: l.weekly7d, wp, now: now)
+                limit("Session 5h", l.session5h, sp, weekly: l.weekly7d, caution: caution.session)
+                limit("Weekly 7d", l.weekly7d, wp, caution: caution.weekly)
                 for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now,
                                                   restartedAt: weekRestartedAt(l)) {
                     let sc = c.cap
