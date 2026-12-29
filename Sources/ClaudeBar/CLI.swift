@@ -86,7 +86,7 @@ enum CLI {
     private static func projectionNote(_ p: Projection, caution: String?, now: Date) -> String? {
         func rate() -> String { p.ratePerHour >= 10 ? "\(Int(p.ratePerHour.rounded()))%/h" : String(format: "%.1f%%/h", p.ratePerHour) }
         switch p.verdict {
-        case .measuring: return "↗ measuring rate…"
+        case .measuring: return "↗ measuring rate…" + (caution.map { " · \($0)" } ?? "")
         case .idle:      return "↗ not burning" + (caution.map { " · \($0)" } ?? "")
         case .safe:      return "↗ \(rate()) · \(caution ?? "lasts past reset")"
         case .atRisk:

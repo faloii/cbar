@@ -320,7 +320,7 @@ struct ProjectionLine: View {
         rate >= 10 ? "▲ \(Int(rate.rounded()))%/h" : String(format: "▲ %.1f%%/h", rate)
     }
 
-    private var state: (text: String, color: Color, icon: String) {
+    var state: (text: String, color: Color, icon: String) {
         if window.utilization >= 100 { return ("지금 막힘", .red, "nosign") }
         guard let p = projection else { return ("", .secondary, "circle") }
         switch p.verdict {
@@ -334,7 +334,7 @@ struct ProjectionLine: View {
                 }
                 return ("\(rateText(p.ratePerHour)) · 리셋 때 ~\(pct)% · \(max(0, 100 - pct))% 여유", .primary, "gauge.medium")
             }
-            return ("\(rateText(p.ratePerHour)) · 리셋까지 충분", .green, "checkmark.circle")
+            return ("측정 중…", .secondary, "hourglass")   // no projection, nothing to promise
         case .atRisk:
             // mediumCountdown (not countdown) so a weekly gap rolls into "3d 23h"
             // instead of a raw, un-rolled-over "95h 21m" — countdown's flat h+m
@@ -478,9 +478,11 @@ struct PaceLine: View {
             return ("", .secondary, "")
         }
         let measured = projection?.ratePerHour ?? 0
+        // All of this is about the session. In a tight week its room or good pace would
+        // read as an all-clear under a badge warning about the week.
         switch projection?.verdict {
         case .idle:
-            return ("지금은 거의 안 쓰는 중 — 리셋까지 여유 있어요", .primary, "pause")
+            return ("지금은 거의 안 쓰는 중" + (weeklyBinding ? "" : " — 리셋까지 여유 있어요"), .primary, "pause")
         case .measuring, .none:
             // Can't judge the pace yet; WorkTimeLine + 추이 차트가 대신 보여줍니다.
             return ("", .secondary, "")
@@ -493,6 +495,7 @@ struct PaceLine: View {
                 return ("여유롭게 쓰는 중 — " + (near ? "세션은 이대로면" : "더 써도") + " 리셋 전엔 안 막혀요",
                         .primary, "tortoise")
             }
+            if weeklyBinding { return ("세션은 이대로면 리셋 전엔 안 막혀요", .primary, "gauge.medium") }
             return ("딱 좋은 속도로 쓰고 있어요", .green, "checkmark.circle")
         }
     }

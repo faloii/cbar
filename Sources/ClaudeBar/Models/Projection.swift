@@ -181,7 +181,7 @@ struct Projection: Equatable {
             return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .idle)
         }
         guard elapsed >= pacedMinElapsed else {   // too early in the bucket to judge a pace
-            return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .safe)
+            return Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: secondsToReset, verdict: .measuring)
         }
         let ratePerHour = (util + credited) / (elapsed / 3600)
         let timeToFull = ratePerHour > 0 ? (max(0, 100 - util) / ratePerHour) * 3600 : nil

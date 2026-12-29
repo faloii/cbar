@@ -404,12 +404,13 @@ final class ProjectionTests: XCTestCase {
         XCTAssertEqual(p.verdict, .atRisk)
     }
 
-    func testPacedTooEarlyStaysSafe() {
-        // Only 3h into the week — too early to project a pace.
+    func testPacedTooEarlyIsMeasuring() {
+        // Only 3h into the week — too early to project a pace, or to call it safe.
         let week: TimeInterval = 7 * 24 * 3600
         let p = Projection.paced(util: 40, resetsAt: t.addingTimeInterval(week - 3 * 3600),
                                  windowSeconds: week, now: t)
-        XCTAssertEqual(p.verdict, .safe)
+        XCTAssertEqual(p.verdict, .measuring)
+        XCTAssertNil(p.projectedAtReset)
     }
 
     func testProjectedAtResetShowsHeadroom() {
@@ -454,13 +455,13 @@ final class ProjectionTests: XCTestCase {
 
     func testCombinedWeeklyCatchesEarlyBurstPacedWouldMiss() {
         // 3h into the week (< 6h paced cutoff), already at 70% from a burst in the
-        // last 30m. `paced` alone would stay .safe (too early to judge); the burst
+        // last 30m. `paced` alone stays .measuring (too early to judge); the burst
         // trajectory must catch this immediately.
         let week: TimeInterval = 7 * 24 * 3600
         let resetsAt = t.addingTimeInterval(week - 3 * 3600)
         let pts: [(Date, Double)] = [(mins(-30), 40), (t, 70)]
         let paced = Projection.paced(util: 70, resetsAt: resetsAt, windowSeconds: week, now: t)
-        XCTAssertEqual(paced.verdict, .safe)   // confirms the blind spot exists without the fix
+        XCTAssertEqual(paced.verdict, .measuring)   // confirms the blind spot exists without the fix
         let combined = Projection.combinedWeekly(points: pts, util: 70, resetsAt: resetsAt,
                                                   windowSeconds: week, now: t)
         XCTAssertEqual(combined.verdict, .atRisk)
@@ -2033,7 +2034,8 @@ final class LimitAlertsTests: XCTestCase {
                 + eval(session: session, weekly: weekly, sp: sp, wp: wp, warn: warn, state: &s).map(\.body)
                 + [pill.showsPill ? pill.label : "", SessionCoach.recapText(recaps[1], weeklyBinding: binding)] + cli + allowance
         }
-        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면", "여유 낭비", "— 여유 있어요"]
+        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면", "여유 낭비", "— 여유 있어요",
+                    "리셋까지 여유 있어요", "딱 좋은"]
         // Blocked by the week: nor is anything about to block, free up, or have room.
         let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘", "lasts past reset"]
         // The line under the rings says the week may go first: nothing beside it says you're fine.
@@ -2080,12 +2082,62 @@ final class LimitAlertsTests: XCTestCase {
         }
         // A calm week still gets all of them.
         let calm = lines(session: 85, rise: 0, resetIn: 600, weekly: 30) + lines(session: 40, rise: 1, resetIn: 7200, weekly: 30)
-            + lines(session: 8, rise: 0, resetIn: 7200, weekly: 30)
+            + lines(session: 8, rise: 0, resetIn: 7200, weekly: 30) + lines(session: 72, rise: 6, resetIn: 7200, weekly: 30)
         for good in push { XCTAssertTrue(calm.contains { $0.contains(good) }, good) }
         // Still enough of the week for this session: no reason to worry about it.
         XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 92).contains { $0.contains("안 막힘") })
         XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 99)
             .contains("주간 한도 1% 남음 · 세션 리셋 전에 막힐 수 있어요"))
+    }
+
+    /// The pace line is about the session, so in a tight week it drops what would read as
+    /// an all-clear and keeps the rest.
+    @MainActor func testPaceLineInATightWeek() {
+        func line(rise: Double, tight: Bool) -> String {
+            let w = win(40, resetIn: 7200)
+            let p = Projection.session(points: [(now.addingTimeInterval(-2400), 40 - rise), (now, 40)],
+                                       resetsAt: w.resetsAt, weekly: nil, now: now)
+            return PaceLine(window: w, projection: p, now: now, weeklyBinding: tight).state.text
+        }
+        XCTAssertEqual(line(rise: 0, tight: false), "지금은 거의 안 쓰는 중 — 리셋까지 여유 있어요")
+        XCTAssertEqual(line(rise: 0, tight: true), "지금은 거의 안 쓰는 중")
+        XCTAssertEqual(line(rise: 2, tight: false), "여유롭게 쓰는 중 — 더 써도 리셋 전엔 안 막혀요")
+        XCTAssertEqual(line(rise: 2, tight: true), "여유롭게 쓰는 중 — 세션은 이대로면 리셋 전엔 안 막혀요")
+        XCTAssertEqual(line(rise: 14, tight: false), "딱 좋은 속도로 쓰고 있어요")
+        XCTAssertEqual(line(rise: 14, tight: true), "세션은 이대로면 리셋 전엔 안 막혀요")
+        for tight in [false, true] {
+            XCTAssertEqual(line(rise: 24, tight: tight), "좀 빠르게 쓰는 중 — 살짝 늦추면 리셋까지 안 막혀요")
+        }
+    }
+
+    /// Too early in a week to judge its pace: 40% used in under 6h, then a rest, read
+    /// "▲ 0.0%/h · 리셋까지 충분".
+    @MainActor func testWeeklyLineMeasuresForTheFirstSixHours() {
+        func notes(_ util: Double, after hours: Double, rise: Double = 0) -> (app: String, cli: String?) {
+            let w = win(util, resetIn: (7 * 24 - hours) * 3600)
+            let p = Projection.combinedWeekly(points: [(now.addingTimeInterval(-2400), util - rise), (now, util)], util: util,
+                                              resetsAt: w.resetsAt, windowSeconds: 7 * 86400, now: now)
+            let session = win(40, resetIn: 7200)
+            let sp = Projection.compute(points: [(now.addingTimeInterval(-2400), 40), (now, 40)],
+                                        resetsAt: session.resetsAt, now: now)
+            return (ProjectionLine(tag: "주간", window: w, projection: p, now: now).state.text,
+                    CLI.limitNote(w, p, caution: CLI.cautions(session: session, sp, weekly: w, p, now: now).weekly, now: now))
+        }
+        for util in [3.0, 12, 40] {
+            for hours in [1.0, 5.9] {
+                XCTAssertEqual(notes(util, after: hours).app, "측정 중…")
+                XCTAssertEqual(notes(util, after: hours).cli, "↗ measuring rate…")
+            }
+        }
+        // Nearly gone already: the CLI keeps its warning.
+        XCTAssertEqual(notes(98, after: 5).cli, "↗ measuring rate… · may run out before reset")
+        // Going fast right now is news at any hour.
+        XCTAssertTrue(notes(40, after: 3, rise: 10).app.contains("후 소진"))
+        // From 6h on the pace is judged, and nothing used is no pace to measure.
+        XCTAssertEqual(notes(3, after: 6).app, "▲ 0.5%/h · 리셋 때 ~84% · 16% 여유")
+        XCTAssertEqual(notes(3, after: 6).cli, "↗ 0.5%/h · lasts past reset")
+        XCTAssertTrue(notes(40, after: 6).app.contains("후 소진"))
+        XCTAssertEqual(notes(0, after: 1).app, "사용 없음")
     }
 
     /// 95% used and resting: the badge says "한도에 가까워요", so no "안 막힘" from a pace
