@@ -293,9 +293,9 @@ extension UsageStore {
         liveWeekly.map { WindowRisk(utilization: $0.utilization, projection: weeklyProjection, imminentWindow: 24 * 3600) }
     }
 
-    /// The weekly window is the binding constraint right now — near its limit or
-    /// projected to run out before reset. "Run heavy work now" style encouragement
-    /// must stay quiet while this is true.
+    /// The weekly window is the binding constraint right now — near its limit, or
+    /// projected to run out or be nearly spent by its reset. "Run heavy work now" style
+    /// encouragement must stay quiet while this is true.
     var isWeeklyBinding: Bool {
         SessionCoach.isWeeklyBinding(utilization: liveWeekly?.utilization, projection: weeklyProjection,
                                      warnThreshold: Double(warnThreshold))

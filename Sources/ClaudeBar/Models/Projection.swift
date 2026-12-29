@@ -157,6 +157,9 @@ struct Projection: Equatable {
         return max(0, 100 - p)
     }
 
+    /// On pace to end the window nearly spent, so there's nothing left over to fill.
+    var endsNearlySpent: Bool { (projectedAtReset ?? 0) >= 90 }
+
     static let measuring = Projection(ratePerHour: 0, timeToFull: nil, secondsToReset: nil, verdict: .measuring)
 
     /// Lookback for the slope; only samples this recent are used.

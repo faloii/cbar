@@ -124,7 +124,7 @@ enum Advice {
         //    isn't the binding constraint: a fresh session inside a heavy week is common,
         //    and "지금 돌리세요" next to tip #4's "리셋 후로 미루세요" is contradictory —
         //    and actively wrong, since the weekly cap is what you'd actually hit. Defer
-        //    whenever weekly is near its limit or at risk.
+        //    whenever weekly is near its limit, at risk or on pace to end nearly spent.
         if let s = session, s.verdict == .safe, let left = s.headroomAtReset, left >= 25,
            let toReset = s.secondsToReset, toReset >= 3600, !weeklyBinding {
             let turnPart = turns(left).map { "남은 한도로 약 \($0)턴 더 쓸 수 있어요. " } ?? ""
@@ -219,12 +219,13 @@ enum Advice {
                 // Only when the live session is CONFIRMED calm (.safe/.idle), not
                 // merely "not yet known to be atRisk" (.measuring has no signal yet),
                 // and neither limit is past what the headline calls safe: "아직
-                // 85%밖에" isn't room, nor is a fresh session in a week that's nearly gone.
+                // 85%밖에" isn't room, nor is a fresh session in a week that's nearly gone
+                // or on pace to be.
                 func hasRoom(_ util: Double?, _ p: Projection?) -> Bool {
                     util.map { WindowRisk(utilization: $0, projection: p, imminentWindow: 0).tier == .safe } ?? true
                 }
                 if let u = sessionUtil, let s = session, s.verdict == .safe || s.verdict == .idle,
-                   hasRoom(u, s), hasRoom(weeklyUtil, weekly) {
+                   !weeklyBinding, hasRoom(u, s), hasRoom(weeklyUtil, weekly) {
                     text += " 지금 세션은 아직 \(Int(u.rounded()))%밖에 안 썼으니 편하게 쓰세요."
                 }
                 tips.append(AdviceTip(kind: .sessionImbalance, level: .info, icon: "arrow.up.arrow.down",
@@ -267,8 +268,12 @@ enum Advice {
                     text: "세션 \(Int(su.rounded()))% 사용 중\(trend) — 추세를 잠시 지켜보세요."))
             } else if let wu = weeklyUtil, weeklyBinding {
                 // Below the warn threshold, so not worth a warning — but no "더 써도 됩니다" either.
+                // Well short of the limit, "20%" alone doesn't say why: name where the pace ends.
+                let end = RiskTier.isNearLimit(wu, warnThreshold: t) ? nil : weekly?.projectedAtReset
                 tips.append(AdviceTip(kind: .watch, level: .info, icon: "eye",
-                    text: "주간 \(Int(wu.rounded()))% 사용 중 — 추세를 잠시 지켜보세요."))
+                    text: "주간 \(Int(wu.rounded()))% 사용 중 — "
+                        + (end.map { "이 속도면 리셋까지 거의 다 써요(~\(Int($0.rounded()))%)." }
+                            ?? "추세를 잠시 지켜보세요.")))
             } else if let s = session, s.verdict == .safe || s.verdict == .idle {
                 let text = (s.projectedAtReset ?? 0) >= 90
                     ? "거의 다 쓰는 페이스 — 리셋까지 한도를 알뜰하게 쓰고 있어요."

@@ -60,11 +60,12 @@ enum SessionCoach {
         return utilization / 100 > even
     }
 
-    /// The week is what you'd hit first: near its limit, or on pace to run out. One rule
-    /// for the lines, the advice and the alerts, so none of them pushes more use next to
-    /// a badge saying "주간 88% 사용 — 한도에 가까워요".
+    /// The week is what you'd hit first: near its limit, on pace to run out, or on pace to
+    /// end nearly spent, when the extra work itself would use it up. One rule for the
+    /// lines, the advice and the alerts, so none of them pushes more use next to a badge
+    /// saying "주간 88% 사용 — 한도에 가까워요" or a weekly line saying "리셋까지 거의 다 씀".
     static func isWeeklyBinding(utilization: Double?, projection: Projection?, warnThreshold: Double) -> Bool {
-        projection?.verdict == .atRisk
+        projection?.verdict == .atRisk || projection?.endsNearlySpent == true
             || (utilization.map { RiskTier.isNearLimit($0, warnThreshold: warnThreshold) } ?? false)
     }
 

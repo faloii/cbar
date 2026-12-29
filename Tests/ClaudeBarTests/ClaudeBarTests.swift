@@ -1204,6 +1204,20 @@ final class AdviceTests: XCTestCase {
         XCTAssertEqual(tips(session: 20, weekly: 60).map(\.kind), [.headroom])
     }
 
+    func testWeekOnPaceToEndNearlySpentSaysSoInsteadOfHealthy() {
+        // "주간 20% 사용 중 — 지켜보세요" alone wouldn't say why.
+        let safe = Projection(ratePerHour: 2, timeToFull: 36000, secondsToReset: 3600, verdict: .safe, projectedAtReset: 40)
+        func tips(weekly: Double, endsAt end: Double) -> [AdviceTip] {
+            let wp = Projection(ratePerHour: 0.6, timeToFull: 999_999, secondsToReset: 86400, verdict: .safe, projectedAtReset: end)
+            return Advice.compute(session: safe, weekly: wp, sessionUtil: 20, weeklyUtil: weekly,
+                                  models: [], warnThreshold: 90, now: now)
+        }
+        XCTAssertEqual(tips(weekly: 20, endsAt: 93.4).map(\.text), ["주간 20% 사용 중 — 이 속도면 리셋까지 거의 다 써요(~93%)."])
+        XCTAssertEqual(tips(weekly: 20, endsAt: 93.4).map(\.kind), [.watch])
+        XCTAssertEqual(tips(weekly: 88, endsAt: 93.4).map(\.text), ["주간 88% 사용 중 — 추세를 잠시 지켜보세요."])
+        XCTAssertEqual(tips(weekly: 20, endsAt: 89.9).map(\.kind), [.headroom])
+    }
+
     func testHealthyWhenAllCalm() {
         let safe = Projection(ratePerHour: 5, timeToFull: 36000, secondsToReset: 3600, verdict: .safe)
         let tips = Advice.compute(session: safe, weekly: nil, sessionUtil: 20, weeklyUtil: 20,
@@ -2067,6 +2081,21 @@ final class LimitAlertsTests: XCTestCase {
         let weekFirst = "세션 리셋 전에 막힐 수 있어요"
         let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮", "최적", "양호",   // not "동안 막혀요"
                        "적정 페이스", "lasts past reset"]
+        /// How long before its reset a week at `wu`% is on pace to end at `end`%.
+        func resetIn(_ wu: Double, endsAt end: Double) -> TimeInterval { 7 * 86400 * (1 - wu / end) }
+        func expectNoPush(weekly wu: Double, weeklyResetIn: TimeInterval) {
+            for su in [0.0, 8, 40, 72, 95] {
+                for rise in [0.0, 1, 6] where rise <= su {
+                    for resetIn in [600.0, 7200] {
+                        for text in lines(session: su, rise: rise, resetIn: resetIn, weekly: wu, weeklyResetIn: weeklyResetIn, warn: 90) {
+                            for bad in push where text.contains(bad) {
+                                XCTFail("session \(su) (+\(rise), reset in \(resetIn / 60)m), week \(wu): \(text)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Below a 90% warn threshold, on a pace that lasts — but the badge already warns.
         for wu in [85.0, 88, 89.4] {
             let wp = Projection.paced(util: wu, resetsAt: now.addingTimeInterval(12 * 3600), windowSeconds: 7 * 86400, now: now)
@@ -2075,16 +2104,18 @@ final class LimitAlertsTests: XCTestCase {
                 let badge = PlanStatus.headline(session: WindowRisk(utilization: su, projection: nil, imminentWindow: 3600),
                                                 weekly: WindowRisk(utilization: wu, projection: wp, imminentWindow: 86400))
                 XCTAssertTrue(badge.text.contains("한도에 가까워요"), badge.text)
-                for rise in [0.0, 1, 6] where rise <= su {
-                    for resetIn in [600.0, 7200] {
-                        for text in lines(session: su, rise: rise, resetIn: resetIn, weekly: wu, weeklyResetIn: 12 * 3600, warn: 90) {
-                            for bad in push where text.contains(bad) {
-                                XCTFail("session \(su) (+\(rise), reset in \(resetIn / 60)m), week \(wu): \(text)")
-                            }
-                        }
-                    }
-                }
             }
+            expectNoPush(weekly: wu, weeklyResetIn: 12 * 3600)
+        }
+        // Well short of the limit, but on pace to end the week nearly spent (the weekly line
+        // says so): the extra work would use it up.
+        for (wu, end) in [(14.0, 91.0), (40, 99), (58, 90.2), (74, 97), (84, 92)] {
+            let weekly = win(wu, resetIn: resetIn(wu, endsAt: end))
+            let wp = Projection.paced(util: wu, resetsAt: weekly.resetsAt, windowSeconds: 7 * 86400, now: now)
+            XCTAssertEqual(wp.verdict, .safe)
+            let line = ProjectionLine(tag: "주간", window: weekly, projection: wp, now: now).state.text
+            XCTAssertTrue(line.hasSuffix("리셋까지 거의 다 씀(~\(Int(end.rounded()))%)"), line)
+            expectNoPush(weekly: wu, weeklyResetIn: resetIn(wu, endsAt: end))
         }
         for wu in [92.0, 98, 99, 100] {
             for su in [8.0, 40, 72, 85, 95] {
@@ -2109,6 +2140,9 @@ final class LimitAlertsTests: XCTestCase {
         let calm = lines(session: 85, rise: 0, resetIn: 600, weekly: 30) + lines(session: 40, rise: 1, resetIn: 7200, weekly: 30)
             + lines(session: 8, rise: 0, resetIn: 7200, weekly: 30) + lines(session: 72, rise: 6, resetIn: 7200, weekly: 30)
         for good in push { XCTAssertTrue(calm.contains { $0.contains(good) }, good) }
+        // So does one that will leave more than a tenth over.
+        XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 58, weeklyResetIn: resetIn(58, endsAt: 89))
+            .contains { $0.contains("미룬 큰 작업 지금 돌리세요") })
         // Still enough of the week for this session: no reason to worry about it.
         XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 92).contains { $0.contains("안 막힘") })
         XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 99)

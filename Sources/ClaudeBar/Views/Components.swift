@@ -329,7 +329,7 @@ struct ProjectionLine: View {
         case .safe:
             if let proj = p.projectedAtReset {
                 let pct = Int(proj.rounded())
-                if proj >= 90 {
+                if p.endsNearlySpent {
                     return ("\(rateText(p.ratePerHour)) · 리셋까지 거의 다 씀(~\(pct)%)", .green, "checkmark.circle")
                 }
                 return ("\(rateText(p.ratePerHour)) · 리셋 때 ~\(pct)% · \(max(0, 100 - pct))% 여유", .primary, "gauge.medium")
@@ -418,7 +418,7 @@ struct WeeklyAllowanceLine: View {
                     .orange, "hare.fill")
         }
         // Just the numbers: "여유 있어요" or a green "적정 페이스" would read as an all-clear
-        // under a badge saying "한도에 가까워요".
+        // under a badge saying "한도에 가까워요", or as room in a week that has none to spare.
         if weeklyBinding {
             return ("남은 \(daysText) · 하루 권장 \(rec) · 오늘 \(usedPct)% 사용", .primary, "calendar.badge.clock")
         }
