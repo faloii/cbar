@@ -543,7 +543,7 @@ struct MenuContentView: View {
         }
         // Learning loop: how the last completed session was spent.
         if let r = store.lastSessionRecap {
-            Text(SessionCoach.recapText(r)).fixedSize(horizontal: false, vertical: true)
+            Text(SessionCoach.recapText(r, weeklyBinding: store.isWeeklyBinding)).fixedSize(horizontal: false, vertical: true)
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }

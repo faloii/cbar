@@ -127,7 +127,8 @@ enum LimitAlerts {
         // The week outranks the session: once it's full a session reset frees nothing, and
         // when it's nearly gone (same rule as the advice card) it's no cue for big work.
         let weeklyFull = (liveWeekly?.utilization ?? 0) >= 100
-        let weeklyBinding = (liveWeekly?.utilization ?? 0) >= t || weeklyProjection?.verdict == .atRisk
+        let weeklyBinding = SessionCoach.isWeeklyBinding(utilization: liveWeekly?.utilization,
+                                                         projection: weeklyProjection, warnThreshold: t)
 
         // A raw verdict flip (.atRisk → anything else) re-arms a "fires once per
         // episode" flag on ANY momentary dip — and the short-window burn rate

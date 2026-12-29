@@ -56,20 +56,24 @@ enum CLI {
     /// The pace note under one limit, or nil to print nothing. A full window has no
     /// pace left to report ("full in <1m") — same rule as the popover's `ProjectionLine`.
     /// Nor has the session while the week (`weekly`) is full: nothing can run.
-    static func limitNote(_ w: LimitWindow, _ p: Projection?, weekly: LimitWindow? = nil, now: Date) -> String? {
+    /// `isSession`: a nearly full session after a rest gets no "lasts past reset", as in
+    /// the popover's session line.
+    static func limitNote(_ w: LimitWindow, _ p: Projection?, weekly: LimitWindow? = nil, isSession: Bool = false,
+                          now: Date) -> String? {
         guard let p else { return nil }
         if w.isFull(asOf: now) { return "full — blocked until reset ⚠" }
         if weekly?.isFull(asOf: now) == true { return nil }
-        return projectionNote(p, now: now)
+        let mayEndFirst = isSession && SessionCoach.sessionMayEndFirst(utilization: w.utilization, projection: p)
+        return projectionNote(p, mayEndFirst: mayEndFirst, now: now)
     }
 
     /// Short human-readable burn-rate note for the CLI, or nil to print nothing.
-    private static func projectionNote(_ p: Projection, now: Date) -> String? {
+    private static func projectionNote(_ p: Projection, mayEndFirst: Bool, now: Date) -> String? {
         func rate() -> String { p.ratePerHour >= 10 ? "\(Int(p.ratePerHour.rounded()))%/h" : String(format: "%.1f%%/h", p.ratePerHour) }
         switch p.verdict {
         case .measuring: return "↗ measuring rate…"
         case .idle:      return "↗ not burning"
-        case .safe:      return "↗ \(rate()) · lasts past reset"
+        case .safe:      return "↗ \(rate()) · " + (mayEndFirst ? "may run out before reset" : "lasts past reset")
         case .atRisk:
             let full = p.timeToFull.map { Fmt.countdown(to: now.addingTimeInterval($0), from: now) } ?? "?"
             let gap = p.blockedBy.map { Fmt.countdown(to: now.addingTimeInterval($0), from: now) } ?? "?"
@@ -85,12 +89,13 @@ enum CLI {
         if let l = limits {
             print("Plan limits\(l.stale ? " (cached)" : ""):")
             let now = s.generatedAt
-            func limit(_ name: String, _ w: LimitWindow?, _ proj: Projection?, weekly: LimitWindow? = nil) {
+            func limit(_ name: String, _ w: LimitWindow?, _ proj: Projection?, weekly: LimitWindow? = nil,
+                       isSession: Bool = false) {
                 guard let w else { return }
                 var v = String(format: "%.0f%%", w.utilization)
                 if let r = w.resetsAt { v += "  (resets in \(Fmt.countdown(to: r, from: now)))" }
                 line(name, v)
-                if let note = limitNote(w, proj, weekly: weekly, now: now) { line("", note) }
+                if let note = limitNote(w, proj, weekly: weekly, isSession: isSession, now: now) { line("", note) }
             }
             if l.hasData {
                 let sp = Projection.compute(points: UsageHistory.sessionPoints(), resetsAt: l.session5h?.resetsAt, now: now)
@@ -99,7 +104,7 @@ enum CLI {
                 } ?? 0
                 let wp = l.weekly7d.map { Projection.paced(util: $0.utilization, resetsAt: $0.resetsAt,
                                                            windowSeconds: 7 * 24 * 3600, now: now, credited: credited) }
-                limit("Session 5h", l.session5h, sp, weekly: l.weekly7d)
+                limit("Session 5h", l.session5h, sp, weekly: l.weekly7d, isSession: true)
                 limit("Weekly 7d", l.weekly7d, wp)
                 for c in ScopedCapStatus.evaluate(scoped: l.scopedWeekly, weekly: l.weekly7d, now: now,
                                                   restartedAt: weekRestartedAt(l)) {

@@ -112,14 +112,19 @@ enum ModelBurn {
     /// `limit` models with enough turns (≥ `minRequests`) to have a stable per-turn
     /// cost. Each figure is "if every remaining turn were this model" — a scale
     /// for comparing models, not a forecast of the actual mix.
+    /// `weeklyUtil`, `weekly`: what the week still allows (`WeeklyModelTurns`, per model).
+    /// The session can't outlast it: none in a full week, none for a model whose own
+    /// weekly cap is used up.
     static func turnsLeft(rows: [ModelBurnRow], sessionUtil: Double,
+                          weeklyUtil: Double? = nil, weekly: [WeeklyModelTurns.Row] = [],
                           limit: Int = 2, minRequests: Int = 3) -> [(model: String, turns: Int)] {
         let left = 100 - sessionUtil
-        guard left > 0 else { return [] }
+        guard left > 0, (weeklyUtil ?? 0) < 100 else { return [] }
+        func weekAllows(_ model: String) -> Int { weekly.first { $0.model == model }?.turns ?? .max }
         return rows
-            .filter { $0.requests >= minRequests && ($0.limitSharePerTurn ?? 0) > 0 }
+            .filter { $0.requests >= minRequests && ($0.limitSharePerTurn ?? 0) > 0 && weekAllows($0.model) > 0 }
             .sorted { $0.cost > $1.cost }
             .prefix(limit)
-            .map { ($0.model, Int((left / $0.limitSharePerTurn!).rounded(.down))) }
+            .map { ($0.model, min(Int((left / $0.limitSharePerTurn!).rounded(.down)), weekAllows($0.model))) }
     }
 }

@@ -23,7 +23,8 @@ extension UsageStore {
 
     /// One-glance "am I spending this session efficiently?" verdict.
     var efficiencyVerdict: SessionCoach.EfficiencyVerdict {
-        SessionCoach.efficiency(util: liveSession?.utilization, projection: sessionProjection)
+        SessionCoach.efficiency(util: liveSession?.utilization, projection: sessionProjection,
+                                weeklyBinding: isWeeklyBinding, weekMayEndFirst: weekMayEndFirst)
     }
 
     /// Whether the efficiency card has anything worth showing.
@@ -167,10 +168,12 @@ extension UsageStore {
         LimitCalibrationHistory.record(LimitCalibration.Sample(resetsAt: reset, dollarsPerPercent: c.current))
     }
 
-    /// "남은 N% ≈ 모델 X 약 M턴" for the top models in the window.
+    /// "남은 N% ≈ 모델 X 약 M턴" for the top models in the window — no more than the week
+    /// still allows each of them.
     var modelTurnsLeft: [(model: String, turns: Int)] {
         guard let u = liveSession?.utilization else { return [] }
-        return ModelBurn.turnsLeft(rows: modelBurnRows, sessionUtil: u)
+        return ModelBurn.turnsLeft(rows: modelBurnRows, sessionUtil: u, weeklyUtil: liveWeekly?.utilization,
+                                   weekly: weeklyTurns(limit: .max))
     }
 
     /// Live list-price $ per 1% of the WEEKLY limit — the weekly window's cost on
@@ -207,10 +210,12 @@ extension UsageStore {
     /// "남은 주간 N% ≈ 모델 X 약 M턴", priced per model under the plan's per-model
     /// weekly caps — see `WeeklyModelTurns`. Per-turn cost over the weekly window
     /// is steadier than the 5h window's.
-    var weeklyModelTurnsLeft: [WeeklyModelTurns.Row] {
+    var weeklyModelTurnsLeft: [WeeklyModelTurns.Row] { weeklyTurns(limit: 2) }
+
+    private func weeklyTurns(limit: Int) -> [WeeklyModelTurns.Row] {
         guard let u = liveWeekly?.utilization, weeklyDollarsPerPercent != nil else { return [] }
         return WeeklyModelTurns.compute(window: snapshot.weeklyWindowByModel, weeklyUtil: u,
-                                        scoped: liveScopedWeekly, credited: weeklyCreditedPct)
+                                        scoped: liveScopedWeekly, credited: weeklyCreditedPct, limit: limit)
     }
 
     /// Highest of the live session/weekly utilizations, or nil if unavailable.
@@ -265,6 +270,12 @@ extension UsageStore {
         return limits?.status == "rejected" && !anyExpired && (liveSession != nil || liveWeekly != nil)
     }
 
+    /// When the current block ends; nil when nothing blocks.
+    var blockedUntil: Date? {
+        guard isBlocked else { return nil }
+        return LimitAlerts.blockingReset(session: liveSession, weekly: liveWeekly).reset ?? .distantFuture
+    }
+
     /// Whether we're close enough to a limit to warrant the tighter refresh cadence
     /// + fresher fetches: blocked, over the warn threshold, or projected to exhaust.
     var isAtLimitRisk: Bool {
@@ -282,11 +293,12 @@ extension UsageStore {
         liveWeekly.map { WindowRisk(utilization: $0.utilization, projection: weeklyProjection, imminentWindow: 24 * 3600) }
     }
 
-    /// The weekly window is the binding constraint right now — at/over the warn
-    /// threshold or projected to run out before reset. "Run heavy work now" style
-    /// encouragement must stay quiet while this is true.
+    /// The weekly window is the binding constraint right now — near its limit or
+    /// projected to run out before reset. "Run heavy work now" style encouragement
+    /// must stay quiet while this is true.
     var isWeeklyBinding: Bool {
-        (liveWeekly?.utilization ?? 0) >= Double(warnThreshold) || weeklyProjection?.verdict == .atRisk
+        SessionCoach.isWeeklyBinding(utilization: liveWeekly?.utilization, projection: weeklyProjection,
+                                     warnThreshold: Double(warnThreshold))
     }
 
     /// In a tight week, whether it could run out before the session does — then the

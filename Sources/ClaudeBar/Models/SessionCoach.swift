@@ -44,8 +44,28 @@ enum SessionCoach {
     static func weekMayEndFirst(weekly: LimitWindow, projection: Projection?, within span: TimeInterval,
                                 now: Date) -> Bool {
         let hours = min(span, weekly.resetsAt?.timeIntervalSince(now) ?? span) / 3600
-        let rate = max(projection?.ratePerHour ?? 0, Projection.burstMinRise / (Projection.lookback / 3600))
+        let rate = max(projection?.ratePerHour ?? 0, Projection.burstMinRate)
         return 100 - weekly.utilization < rate * hours
+    }
+
+    /// Whether a nearly used-up session could still run out before its reset. Its pace
+    /// covers only the last 45 min, so after a rest it says nothing about the work ahead.
+    /// Then go by the session as a whole: used faster than the even line (20%/h, about
+    /// what real work measured), what's left won't last to the reset either.
+    static func sessionMayEndFirst(utilization: Double, projection: Projection?) -> Bool {
+        guard RiskTier.forFraction(utilization / 100) == .danger, let p = projection,
+              p.verdict == .idle || p.verdict == .safe, p.ratePerHour < Projection.burstMinRate,
+              let even = Pace.elapsedFraction(windowSeconds: 5 * 3600, secondsToReset: p.secondsToReset)
+        else { return false }
+        return utilization / 100 > even
+    }
+
+    /// The week is what you'd hit first: near its limit, or on pace to run out. One rule
+    /// for the lines, the advice and the alerts, so none of them pushes more use next to
+    /// a badge saying "주간 88% 사용 — 한도에 가까워요".
+    static func isWeeklyBinding(utilization: Double?, projection: Projection?, warnThreshold: Double) -> Bool {
+        projection?.verdict == .atRisk
+            || (utilization.map { RiskTier.isNearLimit($0, warnThreshold: warnThreshold) } ?? false)
     }
 
     /// Context size above which each turn eats a notable chunk of the limit, so
@@ -125,11 +145,13 @@ enum SessionCoach {
         recentSessionRecaps(samples: samples, now: now, maxAge: maxAge).last
     }
 
-    static func recapText(_ r: Recap) -> String {
+    /// `weeklyBinding`: more use then would only have come out of a week that's short.
+    static func recapText(_ r: Recap, weeklyBinding: Bool = false) -> String {
         if r.blocked { return "지난 세션: 한도를 끝까지 썼어요 (막혔을 수 있음)" }
         if r.peak >= 85 { return "지난 세션: 한도 \(Int(r.peak.rounded()))%까지 — 알뜰하게 썼어요" }
         if r.peak < 55 {
-            return "지난 세션: 최고 \(Int(r.peak.rounded()))% — \(Int(r.leftover.rounded()))%P 남기고 리셋, 더 써도 됐어요"
+            return "지난 세션: 최고 \(Int(r.peak.rounded()))% — \(Int(r.leftover.rounded()))%P 남기고 리셋"
+                + (weeklyBinding ? "" : ", 더 써도 됐어요")
         }
         return "지난 세션: 최고 \(Int(r.peak.rounded()))% 사용"
     }
@@ -151,13 +173,19 @@ enum SessionCoach {
         var showsPill: Bool { self != .measuring }
     }
 
-    static func efficiency(util: Double?, projection: Projection?) -> EfficiencyVerdict {
+    /// `weeklyBinding`: how full the session gets no longer matters — room left over isn't
+    /// wasted, and filling it isn't the goal. No praise at all if the week
+    /// (`weekMayEndFirst`) or the session itself may run out before the reset.
+    static func efficiency(util: Double?, projection: Projection?, weeklyBinding: Bool = false,
+                           weekMayEndFirst: Bool = false) -> EfficiencyVerdict {
         guard let p = projection else { return .measuring }
         switch p.verdict {
         case .atRisk:    return .overpacing
         case .idle:      return .idle
         case .measuring: return .measuring
         case .safe:
+            if weekMayEndFirst || sessionMayEndFirst(utilization: util ?? 0, projection: p) { return .measuring }   // no pill
+            if weeklyBinding { return .fair }
             let proj = p.projectedAtReset ?? util ?? 0
             if proj >= 80 { return .optimal }
             if proj >= 55 { return .fair }

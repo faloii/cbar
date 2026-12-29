@@ -107,7 +107,8 @@ enum Advice {
             }
         }
 
-        let weeklyBinding = (weeklyUtil ?? 0) >= t || weekly?.verdict == .atRisk   // see 3)
+        let weeklyBinding = SessionCoach.isWeeklyBinding(utilization: weeklyUtil, projection: weekly,
+                                                         warnThreshold: t)   // see 3)
 
         // 2) Almost there — high, but coasting to a near reset (not at risk). Encourage.
         if let s = session, s.verdict != .atRisk, let u = sessionUtil, u >= t,
@@ -123,7 +124,7 @@ enum Advice {
         //    isn't the binding constraint: a fresh session inside a heavy week is common,
         //    and "지금 돌리세요" next to tip #4's "리셋 후로 미루세요" is contradictory —
         //    and actively wrong, since the weekly cap is what you'd actually hit. Defer
-        //    to the weekly-defer advice whenever weekly is at/over threshold or at risk.
+        //    whenever weekly is near its limit or at risk.
         if let s = session, s.verdict == .safe, let left = s.headroomAtReset, left >= 25,
            let toReset = s.secondsToReset, toReset >= 3600, !weeklyBinding {
             let turnPart = turns(left).map { "남은 한도로 약 \($0)턴 더 쓸 수 있어요. " } ?? ""
@@ -178,11 +179,11 @@ enum Advice {
         if let p = topWeeklyProject, p.sharePct >= 50 {
             projectNote = " 이번 주는 주로 \(p.name) 프로젝트가 원인이에요(\(Int(p.sharePct.rounded()))%)."
         }
-        // `weeklyBinding`, not just `wu >= t`: an at-risk weekly pace below the
+        // Not just `wu >= t`: an at-risk weekly pace below the
         // threshold used to produce NO weekly tip at all, leaving the card empty
         // enough to fall through to the "더 써도 됩니다" healthy line — while the
         // ring, menu bar and notification all said the week would run out.
-        if let wu = weeklyUtil, weeklyBinding, !weeklyFull {
+        if let wu = weeklyUtil, wu >= t || weekly?.verdict == .atRisk, !weeklyFull {
             if weekly?.verdict == .atRisk {
                 tips.append(AdviceTip(kind: .weeklyDefer, level: .warn, icon: "calendar.badge.exclamationmark",
                     text: "주간 한도 \(Int(wu.rounded()))% — 지금 추세면 리셋(\(longDur(weekly?.secondsToReset)) 뒤) 전에 바닥나요. "
@@ -257,13 +258,17 @@ enum Advice {
 
         // 6) Nothing urgent → a watch note or reassurance.
         if tips.isEmpty {
-            if let su = sessionUtil, su >= t {
+            if let su = sessionUtil, RiskTier.isNearLimit(su, warnThreshold: t) {
                 var trend = ""
                 if let s = session, s.verdict == .safe, s.ratePerHour > 0 {
                     trend = " (\(rate(s.ratePerHour))로 오르는 중)"
                 }
                 tips.append(AdviceTip(kind: .watch, level: .info, icon: "eye",
                     text: "세션 \(Int(su.rounded()))% 사용 중\(trend) — 추세를 잠시 지켜보세요."))
+            } else if let wu = weeklyUtil, weeklyBinding {
+                // Below the warn threshold, so not worth a warning — but no "더 써도 됩니다" either.
+                tips.append(AdviceTip(kind: .watch, level: .info, icon: "eye",
+                    text: "주간 \(Int(wu.rounded()))% 사용 중 — 추세를 잠시 지켜보세요."))
             } else if let s = session, s.verdict == .safe || s.verdict == .idle {
                 let text = (s.projectedAtReset ?? 0) >= 90
                     ? "거의 다 쓰는 페이스 — 리셋까지 한도를 알뜰하게 쓰고 있어요."

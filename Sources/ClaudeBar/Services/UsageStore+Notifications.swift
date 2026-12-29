@@ -110,7 +110,7 @@ extension UsageStore {
         let now = Date()
         let fresh = snapshot.sessionLogsScannedAt.map { now.timeIntervalSince($0) < 120 } ?? false
         let key = "\(snapshot.currentSessionId)@\(Int(s.expiresAt.timeIntervalSince1970))"
-        if CacheExpiry.shouldWarn(s, now: now), fresh, key != cacheExpiryNotifiedKey, !isQuietNow(now) {
+        if CacheExpiry.shouldWarn(s, now: now, blockedUntil: blockedUntil), fresh, key != cacheExpiryNotifiedKey, !isQuietNow(now) {
             cacheExpiryNotifiedKey = key
             let project = snapshot.recentSessions.first { $0.sessionId == snapshot.currentSessionId }?.project
             let what = project.map { "‘\($0)’ 대화" } ?? "지금 대화"

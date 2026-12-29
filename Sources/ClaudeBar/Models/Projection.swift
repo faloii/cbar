@@ -50,6 +50,12 @@ enum RiskTier: Int, Comparable, Equatable {
         }
     }
 
+    /// So close to the limit that nothing may push more use: what the badge calls
+    /// "한도에 가까워요", or the user's own warn threshold if that's lower.
+    static func isNearLimit(_ utilization: Double, warnThreshold: Double) -> Bool {
+        utilization >= warnThreshold || forFraction(utilization / 100) == .danger
+    }
+
     /// `imminentWindow`: how soon "on track to exhaust" counts as `.danger`
     /// rather than merely `.caution` — pass a short window for a short limit
     /// window (the 5h session ring) and a longer one for a long one (a day,
@@ -266,6 +272,8 @@ struct Projection: Equatable {
     /// fired at 1% and the week then sat at 1% for hours. A burst must show at least
     /// this many points of real rise before it may override `paced`.
     static let burstMinRise = 2.0
+    /// The same floor as a pace (%/h): anything slower may be a rest plus rounding.
+    static let burstMinRate = burstMinRise / (lookback / 3600)
 
     /// Rise across the lookback, counted only since the most recent reset drop.
     static func recentRise(points: [(Date, Double)], now: Date) -> Double {

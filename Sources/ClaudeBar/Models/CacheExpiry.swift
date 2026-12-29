@@ -27,8 +27,10 @@ enum CacheExpiry {
         return Status(expiresAt: t.addingTimeInterval(ttl), contextTokens: contextTokens)
     }
 
-    /// Whether to send the "expires in ~10 min" heads-up now.
-    static func shouldWarn(_ s: Status, now: Date) -> Bool {
+    /// Whether to send the "expires in ~10 min" heads-up now. Not while a limit blocks you
+    /// until after the expiry (`blockedUntil`): there's no way to send a message in time.
+    static func shouldWarn(_ s: Status, now: Date, blockedUntil: Date? = nil) -> Bool {
+        if let b = blockedUntil, b >= s.expiresAt { return false }
         let r = s.remaining(at: now)
         return s.contextTokens >= notifyMinContextTokens && r > 0 && r <= warnLead
     }

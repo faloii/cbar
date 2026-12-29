@@ -755,6 +755,27 @@ final class ModelBurnTests: XCTestCase {
         XCTAssertTrue(ModelBurn.turnsLeft(rows: rows, sessionUtil: 100).isEmpty)
     }
 
+    func testTurnsLeftNoMoreThanTheWeekAllows() {
+        let window = [model("Fable 5.2", total: 800_000, requests: 8, cost: 8),
+                      model("Opus 5.6", total: 200_000, requests: 4, cost: 2),
+                      model("Haiku 5.5", total: 100_000, requests: 10, cost: 0.1)]
+        let rows = ModelBurn.rows(window: window, sessionUtil: 50, basis: .cost)
+        func left(_ weeklyUtil: Double?, _ week: [(String, Int)]) -> [String] {
+            ModelBurn.turnsLeft(rows: rows, sessionUtil: 50, weeklyUtil: weeklyUtil,
+                                weekly: week.map { WeeklyModelTurns.Row(model: $0.0, turns: $0.1, capped: false) })
+                .map { "\($0.model) \($0.turns)" }
+        }
+        let alone = left(nil, [])
+        XCTAssertEqual(alone.count, 2)
+        XCTAssertEqual(left(66, [("Fable 5.2", 900), ("Opus 5.6", 900)]), alone)   // plenty of week left
+        // The week runs out first → its count, not the session's.
+        XCTAssertEqual(left(99, [("Fable 5.2", 3), ("Opus 5.6", 5)]), ["Fable 5.2 3", "Opus 5.6 5"])
+        // Fable's own cap is used up → only what can still run is listed.
+        let capped = left(66, [("Fable 5.2", 0), ("Opus 5.6", 900), ("Haiku 5.5", 9000)])
+        XCTAssertEqual(capped.map { $0.prefix(4) }, ["Opus", "Haik"])
+        XCTAssertTrue(left(100, []).isEmpty)   // a full week leaves nothing to run
+    }
+
     func testFreshTokenBasisExcludesCacheReads() {
         let m = ModelWindowUsage(model: "Opus",
                                  tokens: TokenCounts(input: 10, output: 20, cacheWrite: 30, cacheRead: 940),
@@ -1117,6 +1138,21 @@ final class AdviceTests: XCTestCase {
                                   models: [], warnThreshold: 80, now: now)
         XCTAssertTrue(tips.contains { $0.kind == .weeklyDefer })
         XCTAssertFalse(tips.contains { $0.kind == .healthy })
+    }
+
+    func testNearALimitGetsAWatchNoteNotHealthy() {
+        // Warn threshold 90: at 88% the badge says "한도에 가까워요", so no "더 써도 됩니다" —
+        // but no warning below the user's own threshold either.
+        let safe = Projection(ratePerHour: 2, timeToFull: 36000, secondsToReset: 3600, verdict: .safe, projectedAtReset: 40)
+        func tips(session: Double, weekly: Double) -> [AdviceTip] {
+            Advice.compute(session: safe, weekly: safe, sessionUtil: session, weeklyUtil: weekly,
+                           models: [], warnThreshold: 90, now: now)
+        }
+        XCTAssertEqual(tips(session: 20, weekly: 88).map(\.text), ["주간 88% 사용 중 — 추세를 잠시 지켜보세요."])
+        XCTAssertEqual(tips(session: 20, weekly: 88).map(\.kind), [.watch])
+        XCTAssertFalse(tips(session: 88, weekly: 40).contains { $0.kind == .healthy })
+        XCTAssertEqual(tips(session: 20, weekly: 92).map(\.kind), [.weeklyDefer])   // past it, as before
+        XCTAssertEqual(tips(session: 20, weekly: 60).map(\.kind), [.headroom])
     }
 
     func testHealthyWhenAllCalm() {
@@ -1666,6 +1702,20 @@ final class SessionCoachTests: XCTestCase {
         // .safe with no projectedAtReset falls back to util for the band decision.
         let noProj = Projection(ratePerHour: 5, timeToFull: 99999, secondsToReset: 7200, verdict: .safe)
         XCTAssertEqual(SessionCoach.efficiency(util: 90, projection: noProj), .optimal)
+        // In a tight week, session room left over isn't wasted and filling it isn't the goal…
+        for p in [waste, fair, full] {
+            XCTAssertEqual(SessionCoach.efficiency(util: 30, projection: p, weeklyBinding: true), .fair)
+            // …and if the week may end within the session, there's nothing to praise.
+            XCTAssertFalse(SessionCoach.efficiency(util: 30, projection: p, weeklyBinding: true, weekMayEndFirst: true).showsPill)
+        }
+        XCTAssertEqual(SessionCoach.efficiency(util: 70, projection: atRisk, weeklyBinding: true, weekMayEndFirst: true), .overpacing)
+        XCTAssertEqual(SessionCoach.efficiency(util: 20, projection: idle, weeklyBinding: true, weekMayEndFirst: true), .idle)
+    }
+
+    func testRecapSaysNothingAboutUsingMoreInATightWeek() {
+        let light = SessionCoach.Recap(peak: 30, endedAt: 30)
+        XCTAssertEqual(SessionCoach.recapText(light), "지난 세션: 최고 30% — 70%P 남기고 리셋, 더 써도 됐어요")
+        XCTAssertEqual(SessionCoach.recapText(light, weeklyBinding: true), "지난 세션: 최고 30% — 70%P 남기고 리셋")
     }
 }
 
@@ -1923,35 +1973,59 @@ final class LimitAlertsTests: XCTestCase {
     }
 
     /// Whatever the session is doing, nothing may push more use in a week that's full or
-    /// nearly so: the weekly tip next to it says to wait for the weekly reset.
+    /// nearly so: the badge says "한도에 가까워요", or the weekly tip says to wait.
     @MainActor func testNothingPushesMoreUseInATightWeek() {
         let recaps = [SessionCoach.Recap(peak: 99, endedAt: 99), SessionCoach.Recap(peak: 20, endedAt: 15)]
-        /// Every session line shown for this state, with the session's last 45 min rising by `rise`.
-        func lines(session su: Double, rise: Double, resetIn: TimeInterval, weekly wu: Double) -> [String] {
-            let session = win(su, resetIn: resetIn), weekly = win(wu, resetIn: 32 * 3600)
+        /// Every session text shown for this state, with the session's last 45 min rising by `rise`.
+        func lines(session su: Double, rise: Double, resetIn: TimeInterval, weekly wu: Double,
+                   weeklyResetIn: TimeInterval = 32 * 3600, warn: Int = 80) -> [String] {
+            let session = win(su, resetIn: resetIn), weekly = win(wu, resetIn: weeklyResetIn)
             let sp = Projection.session(points: [(now.addingTimeInterval(-2400), su - rise), (now, su)],
                                         resetsAt: session.resetsAt, weekly: weekly, now: now)
             let wp = Projection.paced(util: wu, resetsAt: weekly.resetsAt, windowSeconds: 7 * 86400, now: now)
-            let binding = wu >= 80 || wp.verdict == .atRisk
+            let binding = SessionCoach.isWeeklyBinding(utilization: wu, projection: wp, warnThreshold: Double(warn))
             let budget = SessionCoach.workBudget(session: sp, util: su, resetsAt: session.resetsAt, now: now)
             let endsFirst = binding && budget.map {
                 SessionCoach.weekMayEndFirst(weekly: weekly, projection: wp, within: $0.workableSeconds, now: now)
             } ?? false
             var s = LimitAlertState()
+            let pill = SessionCoach.efficiency(util: su, projection: sp, weeklyBinding: binding, weekMayEndFirst: endsFirst)
             return [WorkTimeLine(window: session, projection: sp, now: now, weeklyBinding: binding,
                                  weekly: weekly, weekMayEndFirst: endsFirst).state.text,
                     PaceLine(window: session, projection: sp, now: now, weeklyBinding: binding,
                              weekMayEndFirst: endsFirst).state.text]
-                + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: 80,
+                + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: warn,
                                  now: now, recentSessionRecaps: recaps).map(\.text)
-                + eval(session: session, weekly: weekly, sp: sp, wp: wp, state: &s).map(\.body)
+                + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: warn,
+                                 now: now).map(\.text)
+                + eval(session: session, weekly: weekly, sp: sp, wp: wp, warn: warn, state: &s).map(\.body)
+                + [pill.showsPill ? pill.label : "", SessionCoach.recapText(recaps[1], weeklyBinding: binding)]
         }
-        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면"]
+        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면", "여유 낭비"]
         // Blocked by the week: nor is anything about to block, free up, or have room.
         let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘"]
         // The line under the rings says the week may go first: nothing beside it says you're fine.
         let weekFirst = "세션 리셋 전에 막힐 수 있어요"
-        let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮"]   // not "동안 막혀요"
+        let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮", "최적", "양호"]   // not "동안 막혀요"
+        // Below a 90% warn threshold, on a pace that lasts — but the badge already warns.
+        for wu in [85.0, 88, 89.4] {
+            let wp = Projection.paced(util: wu, resetsAt: now.addingTimeInterval(12 * 3600), windowSeconds: 7 * 86400, now: now)
+            XCTAssertEqual(wp.verdict, .safe)
+            for su in [0.0, 8, 40, 72, 95] {
+                let badge = PlanStatus.headline(session: WindowRisk(utilization: su, projection: nil, imminentWindow: 3600),
+                                                weekly: WindowRisk(utilization: wu, projection: wp, imminentWindow: 86400))
+                XCTAssertTrue(badge.text.contains("한도에 가까워요"), badge.text)
+                for rise in [0.0, 1, 6] where rise <= su {
+                    for resetIn in [600.0, 7200] {
+                        for text in lines(session: su, rise: rise, resetIn: resetIn, weekly: wu, weeklyResetIn: 12 * 3600, warn: 90) {
+                            for bad in push where text.contains(bad) {
+                                XCTFail("session \(su) (+\(rise), reset in \(resetIn / 60)m), week \(wu): \(text)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for wu in [92.0, 98, 99, 100] {
             for su in [8.0, 40, 72, 85, 95] {
                 for rise in [0.0, 1, 6] {
@@ -1979,6 +2053,40 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 92).contains { $0.contains("안 막힘") })
         XCTAssertTrue(lines(session: 40, rise: 1, resetIn: 7200, weekly: 99)
             .contains("주간 한도 1% 남음 · 세션 리셋 전에 막힐 수 있어요"))
+    }
+
+    /// 95% used and resting: the badge says "한도에 가까워요", so no "안 막힘" from a pace
+    /// that only covers the rest.
+    @MainActor func testNearlyFullSessionAfterARestMayEndFirst() {
+        func state(_ util: Double, rise: Double, resetIn: TimeInterval) -> (line: String, pace: String, cli: String?, pill: Bool) {
+            let w = win(util, resetIn: resetIn)
+            let p = Projection.session(points: [(now.addingTimeInterval(-2400), util - rise), (now, util)],
+                                       resetsAt: w.resetsAt, weekly: nil, now: now)
+            return (WorkTimeLine(window: w, projection: p, now: now).state.text,
+                    PaceLine(window: w, projection: p, now: now).state.text,
+                    CLI.limitNote(w, p, isSession: true, now: now),
+                    SessionCoach.efficiency(util: util, projection: p).showsPill)
+        }
+        for (util, rise) in [(95.0, 0.0), (95, 1), (90, 0), (86, 1)] {
+            let s = state(util, rise: rise, resetIn: 2 * 3600)
+            XCTAssertEqual(s.line, "세션 한도 \(Int(100 - util))% 남음 · 리셋 전에 막힐 수 있어요")
+            XCTAssertEqual(s.pace, "")
+            XCTAssertEqual(s.cli, rise > 0 ? "↗ 1.5%/h · may run out before reset" : "↗ not burning")
+            XCTAssertEqual(s.pill, rise == 0)   // "쉬는 중", but no "최적" next to that line
+        }
+        // What's left lasts even at the pace of the whole session so far.
+        XCTAssertEqual(state(88, rise: 0, resetIn: 1800).line, "리셋까지 ~30m 더 작업 가능 (안 막힘)")
+        XCTAssertEqual(state(95, rise: 0, resetIn: 600).line, "리셋 10m 전 — 큰 작업은 리셋 직후 돌리세요")
+        // Real work measured: its own pace decides, either way.
+        XCTAssertEqual(state(90, rise: 2, resetIn: 2 * 3600).line, "리셋까지 ~2h 0m 더 작업 가능 (안 막힘)")
+        XCTAssertEqual(state(90, rise: 2, resetIn: 2 * 3600).cli, "↗ 3.0%/h · lasts past reset")
+        XCTAssertTrue(state(90, rise: 2, resetIn: 2 * 3600).pill)
+        XCTAssertTrue(state(95, rise: 6, resetIn: 2 * 3600).line.hasPrefix("앞으로 ~33m 더 작업 가능"))
+        // Below what the badge calls near, nothing changes.
+        XCTAssertEqual(state(80, rise: 0, resetIn: 2 * 3600).line, "리셋까지 ~2h 0m 더 작업 가능 (안 막힘)")
+        // "더 써도" isn't for a nearly full session either, even on a light measured pace.
+        XCTAssertEqual(state(88, rise: 2, resetIn: 3600).pace, "여유롭게 쓰는 중 — 세션은 이대로면 리셋 전엔 안 막혀요")
+        XCTAssertEqual(state(60, rise: 2, resetIn: 3600).pace, "여유롭게 쓰는 중 — 더 써도 리셋 전엔 안 막혀요")
     }
 
     func testWeekMayEndFirst() {
@@ -2788,6 +2896,10 @@ final class CacheExpiryTests: XCTestCase {
         XCTAssertFalse(CacheExpiry.shouldWarn(s, now: now.addingTimeInterval(6 * 60)))    // already expired
         let mid = CacheExpiry.status(lastTurnAt: now.addingTimeInterval(-55 * 60), ttl: 3600, contextTokens: 150_000)!
         XCTAssertFalse(CacheExpiry.shouldWarn(mid, now: now))                              // below notify size
+        // Blocked past the expiry: "그 전에 한 마디 보내 두세요" can't be done. Freed in time: it can.
+        XCTAssertFalse(CacheExpiry.shouldWarn(s, now: now, blockedUntil: now.addingTimeInterval(3600)))
+        XCTAssertFalse(CacheExpiry.shouldWarn(s, now: now, blockedUntil: .distantFuture))
+        XCTAssertTrue(CacheExpiry.shouldWarn(s, now: now, blockedUntil: now.addingTimeInterval(60)))
     }
 
     func testReaderCapturesSidechainAndCacheTTL() throws {

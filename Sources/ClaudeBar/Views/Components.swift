@@ -455,9 +455,12 @@ struct PaceLine: View {
     }
 
     var state: (text: String, color: Color, icon: String) {
-        // util ≥ 100, the "you'll block" message and a week that may end first belong
-        // to WorkTimeLine.
-        if window.utilization >= 100 || weekMayEndFirst { return ("", .secondary, "") }
+        // util ≥ 100, the "you'll block" message and a session or week that may end
+        // first belong to WorkTimeLine.
+        if window.utilization >= 100 || weekMayEndFirst
+            || SessionCoach.sessionMayEndFirst(utilization: window.utilization, projection: projection) {
+            return ("", .secondary, "")
+        }
         guard let rec = Pace.sustainableRate(util: window.utilization,
                                              secondsToReset: window.resetsAt?.timeIntervalSince(now)) else {
             return ("", .secondary, "")
@@ -474,7 +477,8 @@ struct PaceLine: View {
         case .safe:
             if measured > rec * 1.25 { return ("살짝 빠른 편 — 이대로도 괜찮지만 늦추면 더 여유로워요", .orange, "hare") }
             if measured < rec * 0.6 {
-                return ("여유롭게 쓰는 중 — " + (weeklyBinding ? "세션은 이대로면" : "더 써도") + " 리셋 전엔 안 막혀요",
+                let near = weeklyBinding || RiskTier.forFraction(window.utilization / 100) == .danger
+                return ("여유롭게 쓰는 중 — " + (near ? "세션은 이대로면" : "더 써도") + " 리셋 전엔 안 막혀요",
                         .primary, "tortoise")
             }
             return ("딱 좋은 속도로 쓰고 있어요", .green, "checkmark.circle")
@@ -535,6 +539,10 @@ struct WorkTimeLine: View {
         if b.willBlock {
             let clock = b.blockAt.map { " · \(Fmt.time($0))경 막힘" } ?? ""
             return ("앞으로 ~\(dur(b.workableSeconds)) 더 작업 가능\(clock)", .orange, "hourglass.tophalf.filled")
+        }
+        if SessionCoach.sessionMayEndFirst(utilization: window.utilization, projection: projection) {
+            return ("세션 한도 \(Int((100 - window.utilization).rounded(.up)))% 남음 · 리셋 전에 막힐 수 있어요",
+                    .orange, "hourglass.tophalf.filled")
         }
         // Won't block before reset. Flag big leftover headroom as "go faster" room.
         if let left = projection?.headroomAtReset, left >= 25, !weeklyBinding {
