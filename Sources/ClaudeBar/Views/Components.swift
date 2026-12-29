@@ -351,6 +351,11 @@ struct ProjectionLine: View {
 /// visible before it burns through days of headroom.
 struct WeeklyAllowanceLine: View {
     let budget: DailyAllowance.Verdict
+    /// See `WorkTimeLine`.
+    var weeklyBinding = false
+
+    /// Less than a day to go: no daily share left to keep to, just what's on the meter.
+    private var isLastDay: Bool { budget.daysRemaining < 1 }
 
     var body: some View {
         let s = state
@@ -363,7 +368,7 @@ struct WeeklyAllowanceLine: View {
             .foregroundStyle(s.color)
             // "오늘 5%" vs "권장 ~11%" as a bar — how much of today's allowance
             // is left, at a glance, without doing the division in your head.
-            if let used = budget.usedTodayPct, budget.recommendedPctPerDay > 0 {
+            if !isLastDay, let used = budget.usedTodayPct, budget.recommendedPctPerDay > 0 {
                 todayProgressBar(used: used, recommended: budget.recommendedPctPerDay)
             }
         }
@@ -387,12 +392,6 @@ struct WeeklyAllowanceLine: View {
         .accessibilityHidden(true)   // the same "오늘 X% / 권장 ~Y%" is already in the text above
     }
 
-    private var daysText: String {
-        budget.daysRemaining >= 1
-            ? "\(Int(budget.daysRemaining.rounded()))일"
-            : "\(Int((budget.daysRemaining * 24).rounded()))시간"
-    }
-
     /// e.g. " (평일만 따지면 ~56%)" — only present when a weekend in the
     /// remaining window makes the calendar-day number look falsely safe.
     private var workdayNote: String {
@@ -400,7 +399,15 @@ struct WeeklyAllowanceLine: View {
         return " (평일만 따지면 ~\(Int(w.rounded()))%)"
     }
 
-    private var state: (text: String, color: Color, icon: String) {
+    var state: (text: String, color: Color, icon: String) {
+        if isLastDay {
+            let hours = budget.daysRemaining * 24
+            return ("주간 리셋까지 \(hours > 1 ? "\(Int(hours.rounded()))시간" : "1시간 이내")"
+                        + " · 한도 \(Int(budget.recommendedPctPerDay.rounded(.up)))% 남음"
+                        + (budget.usedTodayPct.map { " · 오늘 \(Int($0.rounded()))% 사용" } ?? ""),
+                    .primary, "calendar.badge.clock")
+        }
+        let daysText = "\(Int(budget.daysRemaining.rounded()))일"
         let rec = "~\(Int(budget.recommendedPctPerDay.rounded()))%\(workdayNote)"
         guard let used = budget.usedTodayPct else {
             return ("남은 \(daysText) · 하루 권장 \(rec)", .primary, "calendar.badge.clock")
@@ -409,6 +416,11 @@ struct WeeklyAllowanceLine: View {
         if used >= 3, used >= budget.recommendedPctPerDay * 1.15 {
             return ("남은 \(daysText) · 하루 권장 \(rec) · 오늘 이미 \(usedPct)% — 빠른 편",
                     .orange, "hare.fill")
+        }
+        // Just the numbers: "여유 있어요" or a green "적정 페이스" would read as an all-clear
+        // under a badge saying "한도에 가까워요".
+        if weeklyBinding {
+            return ("남은 \(daysText) · 하루 권장 \(rec) · 오늘 \(usedPct)% 사용", .primary, "calendar.badge.clock")
         }
         if budget.recommendedPctPerDay >= 1, used <= budget.recommendedPctPerDay * 0.5 {
             return ("남은 \(daysText) · 하루 권장 \(rec) · 오늘 \(usedPct)% — 여유 있어요",

@@ -419,7 +419,7 @@ struct MenuContentView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         ProjectionLine(tag: "주간", window: w, projection: store.weeklyProjection, now: snap.generatedAt)
                         if let budget = store.weeklyAllowance {
-                            WeeklyAllowanceLine(budget: budget)
+                            WeeklyAllowanceLine(budget: budget, weeklyBinding: store.isWeeklyBinding)
                         }
                         // A cap that runs out first gets its own pace verdict.
                         ForEach(caps.filter(\.bindsFirst)) { c in

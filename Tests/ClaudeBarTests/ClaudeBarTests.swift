@@ -535,6 +535,28 @@ final class DailyAllowanceTests: XCTestCase {
                                        now: t, todayStartUtil: nil)
         XCTAssertNotNil(v)
         XCTAssertGreaterThanOrEqual(v?.daysRemaining ?? 0, 1.0 / 24)
+        XCTAssertEqual(v?.recommendedPctPerDay ?? 0, 10, accuracy: 0.01)
+    }
+
+    /// 17% left with 8h to go read "하루 권장 ~49% · 오늘 9% — 여유 있어요".
+    @MainActor func testAllowanceLineText() {
+        func line(_ util: Double, resetIn hours: Double, usedToday: Double?, binding: Bool = false) -> String {
+            let v = DailyAllowance.verdict(util: util, resetsAt: t.addingTimeInterval(hours * 3600), now: t,
+                                           todayStartUtil: usedToday.map { util - $0 }, calendar: utcCalendar)!
+            XCTAssertLessThanOrEqual(max(v.recommendedPctPerDay, v.recommendedPctPerWorkday ?? 0), 100 - util)
+            return WeeklyAllowanceLine(budget: v, weeklyBinding: binding).state.text
+        }
+        XCTAssertEqual(line(83, resetIn: 8.3, usedToday: 9), "주간 리셋까지 8시간 · 한도 17% 남음 · 오늘 9% 사용")
+        XCTAssertEqual(line(40, resetIn: 23.9, usedToday: nil), "주간 리셋까지 24시간 · 한도 60% 남음")
+        XCTAssertEqual(line(90, resetIn: 0.1, usedToday: 30), "주간 리셋까지 1시간 이내 · 한도 10% 남음 · 오늘 30% 사용")
+        // With a day or more to go: the daily share, as before.
+        XCTAssertEqual(line(40, resetIn: 48, usedToday: 5), "남은 2일 · 하루 권장 ~30% · 오늘 5% — 여유 있어요")
+        XCTAssertEqual(line(40, resetIn: 48, usedToday: 40), "남은 2일 · 하루 권장 ~30% · 오늘 이미 40% — 빠른 편")
+        XCTAssertEqual(line(40, resetIn: 48, usedToday: 25), "남은 2일 · 하루 권장 ~30% · 오늘 25% — 적정 페이스")
+        // Near the limit, or on pace to hit it: no all-clear for a light day, only the warning.
+        XCTAssertEqual(line(88, resetIn: 48, usedToday: 1, binding: true), "남은 2일 · 하루 권장 ~6% · 오늘 1% 사용")
+        XCTAssertEqual(line(88, resetIn: 48, usedToday: 5, binding: true), "남은 2일 · 하루 권장 ~6% · 오늘 5% 사용")
+        XCTAssertEqual(line(88, resetIn: 48, usedToday: 9, binding: true), "남은 2일 · 하루 권장 ~6% · 오늘 이미 9% — 빠른 편")
     }
 
     func testTodayBaselinePicksLastPreMidnightSample() {
@@ -588,8 +610,9 @@ final class DailyAllowanceTests: XCTestCase {
         let v = DailyAllowance.verdict(util: 50, resetsAt: mondayNineAM, now: fridaySixPM,
                                        todayStartUtil: nil, calendar: utcCalendar)
         // Calendar-day pace (~19%/day over 2.625 days) looks much safer than the
-        // workday-only pace (50%/0.625 workdays = 80%/workday) — the whole point.
-        XCTAssertEqual(v?.recommendedPctPerWorkday ?? 0, 80, accuracy: 0.5)
+        // workday-only pace — the whole point. Under a workday left: all 50%, not the
+        // 80%/workday that dividing by 0.625 gives.
+        XCTAssertEqual(v?.recommendedPctPerWorkday ?? 0, 50, accuracy: 0.5)
     }
 
     func testVerdictOmitsWorkdayPaceWithoutAWeekend() {
@@ -1992,6 +2015,8 @@ final class LimitAlertsTests: XCTestCase {
             let pill = SessionCoach.efficiency(util: su, projection: sp, weeklyBinding: binding, weekMayEndFirst: endsFirst)
             let line = WorkTimeLine(window: session, projection: sp, now: now, weeklyBinding: binding,
                                     weekly: weekly, weekMayEndFirst: endsFirst).state.text
+            let allowance = DailyAllowance.verdict(util: wu, resetsAt: weekly.resetsAt, now: now, todayStartUtil: wu)
+                .map { [WeeklyAllowanceLine(budget: $0, weeklyBinding: binding).state.text] } ?? []
             // The CLI names the week exactly when the popover does.
             let caution = CLI.cautions(session: session, sp, weekly: weekly, wp, now: now)
             let cli = [CLI.limitNote(session, sp, weekly: weekly, caution: caution.session, now: now),
@@ -2006,15 +2031,15 @@ final class LimitAlertsTests: XCTestCase {
                 + Advice.compute(session: sp, weekly: wp, sessionUtil: su, weeklyUtil: wu, models: [], warnThreshold: warn,
                                  now: now).map(\.text)
                 + eval(session: session, weekly: weekly, sp: sp, wp: wp, warn: warn, state: &s).map(\.body)
-                + [pill.showsPill ? pill.label : "", SessionCoach.recapText(recaps[1], weeklyBinding: binding)] + cli
+                + [pill.showsPill ? pill.label : "", SessionCoach.recapText(recaps[1], weeklyBinding: binding)] + cli + allowance
         }
-        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면", "여유 낭비"]
+        let push = ["돌리세요", "더 써도", "편하게 쓰세요", "잠깐 기다리면", "여유 낭비", "— 여유 있어요"]
         // Blocked by the week: nor is anything about to block, free up, or have room.
         let moot = ["이 속도면", "뒤 풀립니다", "여유 있어요", "안 막혀요", "안 막힘", "lasts past reset"]
         // The line under the rings says the week may go first: nothing beside it says you're fine.
         let weekFirst = "세션 리셋 전에 막힐 수 있어요"
         let promise = ["여유 있어요", " 안 막혀요", "안 막힘", "딱 좋은", "이대로도 괜찮", "최적", "양호",   // not "동안 막혀요"
-                       "lasts past reset"]
+                       "적정 페이스", "lasts past reset"]
         // Below a 90% warn threshold, on a pace that lasts — but the badge already warns.
         for wu in [85.0, 88, 89.4] {
             let wp = Projection.paced(util: wu, resetsAt: now.addingTimeInterval(12 * 3600), windowSeconds: 7 * 86400, now: now)

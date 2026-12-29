@@ -7,7 +7,7 @@ import Foundation
 enum DailyAllowance {
     struct Verdict: Equatable {
         let daysRemaining: Double        // fractional days until the weekly reset
-        let recommendedPctPerDay: Double // even pace to land at ~100% right at reset
+        let recommendedPctPerDay: Double // even pace to land at ~100% right at reset; all that's left on the last day
         let usedTodayPct: Double?        // %P used since local midnight; nil if unknown
         /// Same recommendation, but spread only over the remaining Mon–Fri days —
         /// a calendar-day pace looks falsely safe on a Friday even though the
@@ -43,10 +43,11 @@ enum DailyAllowance {
         guard let reset = resetsAt else { return nil }
         let secondsToReset = reset.timeIntervalSince(now)
         guard secondsToReset > 0, util < 100 else { return nil }
-        // Floor at ~1h so the recommended rate doesn't blow up to an absurd number
-        // in the last minutes before reset.
-        let daysRemaining = max(secondsToReset / 86400, 1.0 / 24)
-        let recommended = max(0, 100 - util) / daysRemaining
+        let daysRemaining = max(secondsToReset / 86400, 1.0 / 24)   // shown in whole hours, so 1h at least
+        // Over a full day at least: dividing by part of one recommended more than there
+        // is (17% left with 8h to go read "하루 권장 ~49%").
+        let left = max(0, 100 - util)
+        let recommended = left / max(daysRemaining, 1)
         // The week started after midnight (reset at e.g. 02:00) → everything on the
         // meter accrued today; subtracting last week's midnight baseline would read
         // 45% as "5%". The `baseline > spent` check stays as a fallback for when the
@@ -59,7 +60,7 @@ enum DailyAllowance {
         let workdays = remainingWorkdays(now: now, resetsAt: reset, calendar: calendar)
         var recommendedPerWorkday: Double?
         if workdays >= 0.2 {
-            let perWorkday = max(0, 100 - util) / workdays
+            let perWorkday = left / max(workdays, 1)
             // Only worth a second line when it actually diverges from the
             // calendar-day number — i.e. a weekend sits in the remaining window.
             if abs(perWorkday - recommended) / max(recommended, 1) >= 0.15 {
