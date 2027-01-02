@@ -74,6 +74,11 @@ enum LimitAlerts {
     /// heads-up stays quiet (seen: "3h 27m 뒤 소진" with the reset 5 min after that).
     /// The imminent warning still fires.
     static let minBlockedForHeadsUp: TimeInterval = 15 * 60
+    /// The early session heads-up waits for a pace worth trusting: the first minutes
+    /// stretched over five hours said "곧 소진" at 2% (20 of 36 alerts in a replayed month
+    /// came within 30 min of the start, 4 of them right), and hours ahead isn't "곧".
+    static let minSessionElapsedForHeadsUp: TimeInterval = 30 * 60
+    static let sessionRiskHorizon: TimeInterval = 2 * 3600
     /// The weekly counterpart: an average pace that fills up within hours of the reset
     /// sits right on the line, so the warning comes and goes (seen: "1d 13h 뒤 소진",
     /// 2h 34m before the reset, safe again by morning). The 90% tier and the blocked
@@ -170,7 +175,9 @@ enum LimitAlerts {
                     out.append(LimitAlert(id: "block-imminent", title: "세션 한도 곧 막힘",
                         body: "이 속도면 약 \(countdown(ttf)) 뒤 막혀요. 지금 마무리하거나 속도를 늦추세요(/compact도 도움)."))
                 }
-            } else if !state.sessionRisk, (p.blockedBy ?? .infinity) >= minBlockedForHeadsUp {
+            } else if !state.sessionRisk, (p.blockedBy ?? .infinity) >= minBlockedForHeadsUp,
+                      ttf <= sessionRiskHorizon,
+                      p.secondsToReset.map({ ClaudeDataReader.windowDuration - $0 >= minSessionElapsedForHeadsUp }) ?? true {
                 state.sessionRisk = true
                 out.append(LimitAlert(id: "risk-session", title: "세션 한도 곧 소진",
                     body: "이 속도면 약 \(countdown(ttf)) 뒤 세션 한도가 찹니다. 잠깐 쉬거나 천천히 쓰세요.",
@@ -248,11 +255,12 @@ enum LimitAlerts {
                 }
             }
             capTier[m] = crossed
-            // Trajectory, like the weekly one: only once exhaustion is near, and not while
-            // the week fills sooner (its own alert covers that).
+            // Trajectory, like the weekly one: only once exhaustion is near and would block
+            // for a while, and not while the week fills sooner (its own alert covers that).
             let p = c.projection
             if first, crossed < capTiers.count,
-               let ttf = p.timeToFull, ttf <= weeklyRiskHorizon, !capRisk.contains(m) {
+               let ttf = p.timeToFull, ttf <= weeklyRiskHorizon,
+               (p.blockedBy ?? .infinity) >= minWeeklyBlockForHeadsUp, !capRisk.contains(m) {
                 capRisk.insert(m)
                 out.append(LimitAlert(id: "risk-cap-\(m)", title: "\(m) 전용 한도 곧 소진",
                     body: "이 페이스면 약 \(countdown(ttf)) 뒤 \(m) 모델만 막혀요. 주간 한도는 남으니 남은 작업은 다른 모델로 나눠 쓰세요.",

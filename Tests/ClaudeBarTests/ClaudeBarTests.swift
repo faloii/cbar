@@ -1949,6 +1949,49 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertTrue(eval(session: win(90), sp: now, state: &s2).contains { $0.id == "block-imminent" })
     }
 
+    /// 12-29: "약 2h 53m 뒤 세션 한도가 찹니다" three minutes into a session that ended at 59%.
+    func testSessionHeadsUpWaitsForAPaceWorthTrusting() {
+        func ids(elapsedMin: Double, fullInMin: Double) -> [String] {
+            var s = LimitAlertState()
+            let left = 5 * 3600 - elapsedMin * 60
+            let p = Projection(ratePerHour: 30, timeToFull: fullInMin * 60, secondsToReset: left, verdict: .atRisk)
+            return eval(session: win(20, resetIn: left), sp: p, state: &s).map(\.id)
+        }
+        XCTAssertEqual(ids(elapsedMin: 3, fullInMin: 173), [])
+        XCTAssertEqual(ids(elapsedMin: 29, fullInMin: 90), [])
+        XCTAssertEqual(ids(elapsedMin: 30, fullInMin: 90), ["risk-session"])
+        XCTAssertEqual(ids(elapsedMin: 60, fullInMin: 121), [])
+        XCTAssertEqual(ids(elapsedMin: 60, fullInMin: 120), ["risk-session"])
+        XCTAssertEqual(ids(elapsedMin: 10, fullInMin: 20), ["block-imminent"])   // never held back
+        // Quiet for now doesn't use it up: it fires once the rule is met.
+        var s = LimitAlertState()
+        func tick(_ fullIn: TimeInterval) -> [String] {
+            eval(session: win(40, resetIn: 4 * 3600),
+                 sp: Projection(ratePerHour: 30, timeToFull: fullIn, secondsToReset: 4 * 3600, verdict: .atRisk), state: &s).map(\.id)
+        }
+        XCTAssertEqual(tick(3 * 3600), [])
+        XCTAssertEqual(tick(3600), ["risk-session"])
+    }
+
+    /// Like the weekly alert: a cap that fills within hours of the reset barely blocks.
+    func testCapHeadsUpSkipsABlockOfAFewHours() {
+        func fires(_ util: Double) -> Bool {
+            let reset = now.addingTimeInterval(86400)   // six days in
+            let weekly = LimitWindow(utilization: 50, resetsAt: reset)
+            let caps = ScopedCapStatus.evaluate(
+                scoped: [ScopedWeeklyLimit(model: "Fable", window: LimitWindow(utilization: util, resetsAt: reset),
+                                           allowancePctOfWeekly: 50, usedPctOfWeekly: util / 2)],
+                weekly: weekly, now: now)
+            XCTAssertEqual(caps[0].projection.verdict, .atRisk)
+            var s = LimitAlertState()
+            return LimitAlerts.evaluate(session: nil, weekly: weekly, sessionProjection: nil, weeklyProjection: nil,
+                                        status: nil, warnThreshold: 90, scopedCaps: caps, state: &s, now: now)
+                .contains { $0.id == "risk-cap-Fable" }
+        }
+        XCTAssertFalse(fires(87))   // full 2.5h before the reset
+        XCTAssertTrue(fires(92))    // 11.5h before
+    }
+
     func testImminentBlockWithinLeadTime() {
         var s = LimitAlertState()
         // 10m to full ≤ 30m lead → the sharp "곧 막힘" warning, not the early heads-up.
@@ -2488,16 +2531,16 @@ final class LimitAlertsTests: XCTestCase {
 
     func testSessionRiskDoesNotRefireOnMomentaryDip() {
         var s = LimitAlertState()
-        let atRisk = Projection(ratePerHour: 5, timeToFull: 4 * 3600, secondsToReset: 6 * 3600, verdict: .atRisk, projectedAtReset: 108)
-        XCTAssertTrue(eval(session: win(60, resetIn: 6 * 3600), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
-        let dip = Projection(ratePerHour: 4, timeToFull: 99999, secondsToReset: 6 * 3600, verdict: .safe, projectedAtReset: 95)
-        XCTAssertFalse(eval(session: win(60, resetIn: 6 * 3600), sp: dip, state: &s).contains { $0.id == "risk-session" })
-        XCTAssertFalse(eval(session: win(60, resetIn: 6 * 3600), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
+        let atRisk = Projection(ratePerHour: 27, timeToFull: 5400, secondsToReset: 3 * 3600, verdict: .atRisk, projectedAtReset: 141)
+        XCTAssertTrue(eval(session: win(60, resetIn: 3 * 3600), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
+        let dip = Projection(ratePerHour: 4, timeToFull: 99999, secondsToReset: 3 * 3600, verdict: .safe, projectedAtReset: 95)
+        XCTAssertFalse(eval(session: win(60, resetIn: 3 * 3600), sp: dip, state: &s).contains { $0.id == "risk-session" })
+        XCTAssertFalse(eval(session: win(60, resetIn: 3 * 3600), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
         // Once genuinely safe (clear margin), re-arms.
-        let safe = Projection(ratePerHour: 1, timeToFull: 99999, secondsToReset: 6 * 3600, verdict: .safe, projectedAtReset: 30)
-        _ = eval(session: win(60, resetIn: 6 * 3600), sp: safe, state: &s)
+        let safe = Projection(ratePerHour: 1, timeToFull: 99999, secondsToReset: 3 * 3600, verdict: .safe, projectedAtReset: 30)
+        _ = eval(session: win(60, resetIn: 3 * 3600), sp: safe, state: &s)
         s.lastFired = [:]   // per-id cooldown elapsed
-        XCTAssertTrue(eval(session: win(60, resetIn: 6 * 3600), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
+        XCTAssertTrue(eval(session: win(60, resetIn: 3 * 3600), sp: atRisk, state: &s).contains { $0.id == "risk-session" })
     }
 
     // MARK: expired windows (reset boundary passed, no fresh fetch yet)
