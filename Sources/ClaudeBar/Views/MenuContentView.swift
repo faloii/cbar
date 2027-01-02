@@ -24,6 +24,43 @@ private struct PanelHeightSync: NSViewRepresentable {
     }
 }
 
+/// Follows the popover's window to tell when it opens and closes. SwiftUI doesn't: on
+/// macOS 27 closing only hides the panel, so `onDisappear` never came (nor `onAppear`
+/// on the next opening), and the app kept working as if the popover were open.
+private struct PopoverWatcher: NSViewRepresentable {
+    let changed: (_ open: Bool) -> Void
+
+    func makeNSView(context: Context) -> WatcherView { WatcherView() }
+    func updateNSView(_ view: WatcherView, context: Context) { view.changed = changed }
+
+    final class WatcherView: NSView {
+        var changed: ((Bool) -> Void)?
+        private var visibility: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            visibility = window?.observe(\.isVisible) { [weak self] _, _ in
+                Task { @MainActor in self?.check() }
+            }
+            // A second cue, only ever to look again: on its own it can come late or not at all.
+            NotificationCenter.default.removeObserver(self)
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(check),
+                                                       name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            }
+            check()
+        }
+
+        /// Looks a moment later: the panel blinks (shown, hidden, shown) as it opens.
+        @objc private func check() {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                changed?(window?.isVisible == true)
+            }
+        }
+    }
+}
+
 private struct ContentHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
@@ -99,11 +136,10 @@ struct MenuContentView: View {
         // and the smallest body text can read as tiny once screenshotted/shrunk.
         .dynamicTypeSize(store.largeText ? .accessibility1 : .xLarge)
         .preferredColorScheme(store.appearance.colorScheme)   // System / Light / Dark
-        .onAppear { store.setPopoverVisible(true) }
-        .onDisappear {
-            store.setPopoverVisible(false)
-            SettingsOpener.close()   // dismiss Settings together with the popover
-        }
+        .background(PopoverWatcher { open in
+            store.setPopoverVisible(open)
+            if !open { SettingsOpener.close() }   // dismiss Settings together with the popover
+        })
     }
 
     // MARK: Header / footer
@@ -213,7 +249,8 @@ struct MenuContentView: View {
     @ViewBuilder private func card(for section: PanelSection) -> some View {
         switch section {
         case .advice:
-            if store.enableLiveLimits, !store.adviceTips.isEmpty { Card { adviceSection } }
+            let tips = store.enableLiveLimits ? store.adviceTips : []
+            if !tips.isEmpty { Card { adviceSection(tips) } }
         case .limits:
             if store.enableLiveLimits {
                 Card { limitsSection }
@@ -302,10 +339,10 @@ struct MenuContentView: View {
         }
     }
 
-    @ViewBuilder private var adviceSection: some View {
+    @ViewBuilder private func adviceSection(_ tips: [AdviceTip]) -> some View {
         CardHeader(icon: "lightbulb", title: "조언")
         VStack(alignment: .leading, spacing: 7) {
-            ForEach(store.adviceTips) { tip in
+            ForEach(tips) { tip in
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: tip.icon)
                         .font(.caption).foregroundStyle(adviceColor(tip.level))
@@ -454,8 +491,7 @@ struct MenuContentView: View {
                         .padding(.top, 4)
                 }
 
-                TodaySessionsBar(recaps: store.sessionRecapsToday, liveUtilization: session?.utilization,
-                                 animateLive: store.popoverVisible)
+                TodaySessionsBar(recaps: store.sessionRecapsToday, liveUtilization: session?.utilization)
                     .padding(.top, 4)
             }
         } else {

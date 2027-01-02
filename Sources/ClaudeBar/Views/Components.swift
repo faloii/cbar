@@ -808,9 +808,6 @@ struct TodaySessionsBar: View {
     let recaps: [SessionCoach.Recap]        // oldest → newest, completed sessions only
     let liveUtilization: Double?            // the in-progress session's %, if any
     var height: CGFloat = 28
-    /// Off while the panel is hidden: the pulse is a `repeatForever` animation
-    /// and would otherwise keep re-rendering an invisible view tree.
-    var animateLive = true
 
     /// Single source of truth for both the rendered bars and the accessibility
     /// summary below — one shared traversal so the two can't drift apart (a bar
@@ -863,7 +860,7 @@ struct TodaySessionsBar: View {
                 // The dashed outline alone reads as "different", not "still
                 // moving right now" — a pulse makes the live bar legible even
                 // without matching it back to the legend text below.
-                if hollow && animateLive { PulsingLiveDot(color: color).offset(y: -4) }
+                if hollow { PulsingLiveDot(color: color).frame(width: 5, height: 5).offset(y: -4) }
             }
             .frame(width: 10, height: max(2, height * clamped / 100))
     }
@@ -871,24 +868,48 @@ struct TodaySessionsBar: View {
 
 /// A small dot that pulses outward and fades — marks the live/in-progress bar
 /// in `TodaySessionsBar` as "actively climbing right now", not just "styled
-/// differently". Self-contained `@State` so the animation survives the parent
-/// view's own frequent re-renders (every refresh tick).
-private struct PulsingLiveDot: View {
+/// differently". A Core Animation layer, so the window server runs it: as a SwiftUI
+/// `repeatForever` it re-rendered the popover every frame (~25% CPU), even closed.
+private struct PulsingLiveDot: NSViewRepresentable {
     let color: Color
-    @State private var expanded = false
 
-    var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 5, height: 5)
-            .scaleEffect(expanded ? 1.8 : 1)
-            .opacity(expanded ? 0 : 0.9)
-            .onAppear {
-                withAnimation(.easeOut(duration: 1.1).repeatForever(autoreverses: false)) {
-                    expanded = true
-                }
-            }
-            .accessibilityHidden(true)   // decorative; "진행 중" is already in the label/legend text
+    func makeNSView(context: Context) -> DotView { DotView(frame: .zero) }
+    func updateNSView(_ view: DotView, context: Context) { view.color = NSColor(color) }
+
+    final class DotView: NSView {
+        var color = NSColor.clear { didSet { needsDisplay = true } }
+        private let dot = CALayer()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            dot.frame = CGRect(x: 0, y: 0, width: 5, height: 5)
+            dot.cornerRadius = 2.5
+            wantsLayer = true
+            layer?.addSublayer(dot)
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override var wantsUpdateLayer: Bool { true }
+        /// Also called when light/dark changes, with that appearance current.
+        override func updateLayer() { dot.backgroundColor = color.cgColor }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, dot.animation(forKey: "pulse") == nil else { return }
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 1
+            grow.toValue = 1.8
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.9
+            fade.toValue = 0
+            let pulse = CAAnimationGroup()
+            pulse.animations = [grow, fade]
+            pulse.duration = 1.1
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            pulse.repeatCount = .infinity
+            pulse.isRemovedOnCompletion = false
+            dot.add(pulse, forKey: "pulse")
+        }
     }
 }
 

@@ -7,9 +7,9 @@ import Foundation
 /// them as estimates:
 ///   1. Output tokens per turn → a proxy for how much reasoning each turn actually needed
 ///      (the closest observable stand-in for effort, which isn't tracked locally).
-///   2. The model's exact token volume re-priced on a cheaper tier → honest because only
-///      the *price* changes. That saving is a limit saving too: plan utilization tracks
-///      list-price cost, not raw tokens (measured — see `Pricing.defaults`).
+///   2. The model's exact token volume (and cache TTLs) re-priced on a cheaper tier →
+///      honest because only the *price* changes. That saving is a limit saving too: plan
+///      utilization tracks list-price cost, not raw tokens (measured — see `Pricing.defaults`).
 enum ModelRecap {
     /// Avg output tokens/turn below which turns look "light" (a cheaper model or lower
     /// effort would likely have matched) and above which they look "heavy" (the strong
@@ -62,7 +62,7 @@ enum ModelRecap {
         var dsTo: String?; var dsFrac: Double?; var dsUSD: Double?
         // Only suggest it when the turns didn't look like they needed this tier.
         if let step, intens != .heavy, m.cost > 0 {
-            let cheaperCost = Pricing.price(for: step.modelId).cost(for: m.tokens)
+            let cheaperCost = Pricing.price(for: step.modelId).cost(for: m.tokens, hourCacheWrite: m.hourCacheWrite)
             let saving = m.cost - cheaperCost
             if saving > 0 { dsTo = step.to; dsFrac = saving / m.cost; dsUSD = saving }
         }

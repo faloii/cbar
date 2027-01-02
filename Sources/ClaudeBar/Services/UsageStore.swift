@@ -190,7 +190,7 @@ final class UsageStore: ObservableObject {
         didSet { objectWillChange.send() }
     }
     /// Notify when the dominant model in the 5h window looks downshift-worthy
-    /// (top-tier model, but turns look light/moderate) — the same read as the
+    /// (top-tier model, but 20+ turns that look light) — the same read as the
     /// in-app "모델·effort 회고" logic, promoted to a one-shot notification since
     /// it's a concrete, actionable cost lever. Off by default.
     @AppStorage("notifyModelDownshift") var notifyModelDownshift: Bool = false {
@@ -367,8 +367,8 @@ final class UsageStore: ObservableObject {
     /// while near a limit so the warning icon still stays timely.
     static let idleInterval: TimeInterval = 300
     static let urgentIdleInterval: TimeInterval = 60
-    /// Published so views can stop continuous animations while closed — a
-    /// MenuBarExtra keeps its view tree alive after the panel hides, and a
-    /// `repeatForever` animation there kept the main thread at ~40% CPU.
-    @Published var popoverVisible = false
+    /// Whether the popover is on screen — see `setPopoverVisible`. A MenuBarExtra keeps
+    /// its view tree alive after the panel hides, so don't run a SwiftUI `repeatForever`
+    /// animation in there: it kept the main thread at ~40% CPU.
+    var popoverVisible = false
 }

@@ -114,7 +114,7 @@ extension UsageStore {
         let todayStr = DateParse.dayString(now)
         let hoursElapsed = now.timeIntervalSince(Calendar.current.startOfDay(for: now)) / 3600
         let dated = snapshot.dailyCostHistory.compactMap { dc -> (date: Date, cost: Double)? in
-            guard dc.date != todayStr, let d = DateParse.day(dc.date) else { return nil }
+            guard dc.date != todayStr, let d = dc.day else { return nil }
             return (d, dc.cost)
         }
         let (past, isWeekdaySpecific) = BurnAnomaly.personalBaseline(dailyCosts: dated, today: now)

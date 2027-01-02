@@ -139,6 +139,8 @@ final class PricingTests: XCTestCase {
         let w = TokenCounts(input: 0, output: 0, cacheWrite: 1_000_000, cacheRead: 0)
         XCTAssertEqual(Pricing.cost(for: w, model: "claude-fable-5-2"), 10, accuracy: 0.0001)
         XCTAssertEqual(Pricing.cost(for: w, model: "claude-fable-5-2", hourCache: true), 16, accuracy: 0.0001)
+        // Summed turns that mix both: 600K at $10/M + 400K at $16/M.
+        XCTAssertEqual(Pricing.price(for: "claude-fable-5-2").cost(for: w, hourCacheWrite: 400_000), 12.4, accuracy: 0.0001)
     }
 
     func testCostComputation() {
@@ -1829,6 +1831,18 @@ final class ModelRecapTests: XCTestCase {
         XCTAssertEqual(v?.downshiftSaving ?? 0, 0.008 / 0.036, accuracy: 0.001)
     }
 
+    func testSavingPricesCacheWritesAtTheSameTTLOnBothModels() {
+        // 1-hour writes cost 2× input on either model. Pricing the cheaper one at the
+        // 5-minute rate turned this 50% saving into "약 68%".
+        let tokens = TokenCounts(input: 10, output: 800, cacheWrite: 300_000, cacheRead: 100_000)
+        let v = ModelRecap.verdict(window: [
+            ModelWindowUsage(model: "Opus 5.6", tokens: tokens,
+                             cost: Pricing.cost(for: tokens, model: "claude-opus-5-6", hourCache: true),
+                             requests: 2, hourCacheWrite: tokens.cacheWrite)
+        ])
+        XCTAssertEqual(v?.downshiftSaving ?? 0, 0.5, accuracy: 0.001)
+    }
+
     func testHeavyOpusIsJustifiedNoDownshift() {
         // 8000 output / 5 turns = 1600/turn → heavy → no downshift even though Opus.
         let v = ModelRecap.verdict(window: [win("claude-opus-4-8", output: 8000, cacheRead: 100_000, requests: 5, cost: 9)])
@@ -1844,8 +1858,8 @@ final class ModelRecapTests: XCTestCase {
     }
 
     func testModerateOpusStillSuggestsDownshift() {
-        // 5000 output / 5 turns = 1000/turn → moderate band [600,1500) → the nudge's
-        // core intended zone: Opus that isn't clearly heavy still gets a downshift.
+        // 5000 output / 5 turns = 1000/turn → moderate band [600,1500): the advice still
+        // offers the switch ("가벼운 작업이면 …"); only the notification wants light turns.
         let tokens = TokenCounts(input: 0, output: 5000, cacheWrite: 0, cacheRead: 100_000)
         let v = ModelRecap.verdict(window: [
             ModelWindowUsage(model: "claude-opus-4-8", tokens: tokens, cost: Pricing.cost(for: tokens, model: "opus"), requests: 5)
@@ -2365,6 +2379,27 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertNil(CLI.limitNote(LimitWindow(utilization: 100, resetsAt: reset), nil, now: now))
     }
 
+    /// At 9% used, "lasts past reset" was followed by "runs out before the weekly limit".
+    func testCLICapNoteFollowsTheCapsPace() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func note(cap: Double, weekly: Double, daysIn: Double = 3) -> String? {
+            let reset = now.addingTimeInterval((7 - daysIn) * 86400)
+            let status = ScopedCapStatus.evaluate(
+                scoped: [ScopedWeeklyLimit(model: "Fable", window: LimitWindow(utilization: cap, resetsAt: reset),
+                                           allowancePctOfWeekly: 50, usedPctOfWeekly: cap / 2)],
+                weekly: LimitWindow(utilization: weekly, resetsAt: reset), now: now)[0]
+            return CLI.capNote(status, weekly: Projection.paced(util: weekly, resetsAt: reset,
+                                                                windowSeconds: 7 * 86400, now: now))
+        }
+        XCTAssertNil(note(cap: 9, weekly: 38))
+        XCTAssertEqual(note(cap: 80, weekly: 50), "runs out before the weekly limit — Fable stops first")
+        XCTAssertEqual(note(cap: 80, weekly: 30), "runs out before the weekly limit — Fable stops first")
+        XCTAssertNil(note(cap: 50, weekly: 70))               // less is left of the cap, but the week fills first
+        XCTAssertNil(note(cap: 12, weekly: 95))               // the weekly limit is the tighter one
+        XCTAssertNil(note(cap: 5, weekly: 3, daysIn: 0.05))   // too early to know the pace
+        XCTAssertEqual(note(cap: 100, weekly: 60), "Fable only — other models can still use the weekly limit")
+    }
+
     /// Nothing can run in a full week, so "lasts past reset" under the session is moot.
     func testCLISessionNoteInAFullWeek() {
         let now = Date(timeIntervalSince1970: 1_800_000_000), reset = now.addingTimeInterval(7200)
@@ -2548,10 +2583,23 @@ final class WeeklyResetRecapTests: XCTestCase {
 }
 
 final class ModelDownshiftSuggestionTests: XCTestCase {
-    private func verdict(model: String = "Opus", downshiftTo: String? = "Sonnet") -> ModelRecap.Verdict {
-        ModelRecap.Verdict(model: model, isTopTier: true, outputPerTurn: 300, requests: 10,
-                           intensity: .light, downshiftTo: downshiftTo,
+    private func verdict(model: String = "Opus", downshiftTo: String? = "Sonnet", turns: Int = 30,
+                         intensity: ModelRecap.Intensity = .light) -> ModelRecap.Verdict {
+        ModelRecap.Verdict(model: model, isTopTier: true, outputPerTurn: 300, requests: turns,
+                           intensity: intensity, downshiftTo: downshiftTo,
                            downshiftSaving: 0.8, downshiftSavingUSD: 4.0)
+    }
+
+    /// It had fired on 2 turns, and called 1,400 tokens a turn "가벼운 편".
+    func testOnlyEnoughTurnsThatWereReallyLightNotify() {
+        func fires(turns: Int, _ intensity: ModelRecap.Intensity) -> Bool {
+            var state = ModelDownshiftSuggestion.State()
+            return ModelDownshiftSuggestion.shouldNotify(verdict(turns: turns, intensity: intensity), state: &state)
+        }
+        XCTAssertFalse(fires(turns: 2, .light))
+        XCTAssertFalse(fires(turns: 19, .light))
+        XCTAssertTrue(fires(turns: 20, .light))
+        XCTAssertFalse(fires(turns: 500, .moderate))
     }
 
     func testFiresOnceWhenDownshiftAvailable() {

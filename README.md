@@ -74,8 +74,8 @@ Plus an **optional live fetch** of your real plan limits (see
 - **Per-session /compact hints** — flags which conversation is heavy (big context +
   mostly re-reading old turns) and, opt-in, nudges you once when the conversation you're
   *currently* in crosses that line.
-- **Model downshift nudge** (opt-in) — when Fable or Opus is doing light work in the
-  current 5h window, suggests the next tier down (Fable → Opus 5.6 → Sonnet 5.6). Each step
+- **Model downshift nudge** (opt-in) — when Fable or Opus has done 20+ turns of light work
+  in the current 5h window, suggests the next tier down (Fable → Opus 5.6 → Sonnet 5.6). Each step
   roughly halves the price — and the limit drawn per turn, since utilization tracks cost.
 - **Quiet coach delivery** — only real limit danger makes a sound; coaching nudges are
   silent banners, and the weekly recap goes straight to Notification Center. Notification

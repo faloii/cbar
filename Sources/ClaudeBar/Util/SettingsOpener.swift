@@ -50,8 +50,13 @@ final class SettingsWindowController: NSObject {
         panel?.orderFrontRegardless()
     }
 
-    /// Hide the panel — used when the popover is dismissed so they close together.
-    func close() { panel?.orderOut(nil) }
+    /// Hide the panel — used when the popover is dismissed so they close together. Not
+    /// with the pointer in the panel: macOS 27 dismisses a popover on clicks outside it,
+    /// and a click in here may count as one — Settings would vanish under the user's hand.
+    func close() {
+        guard let panel, !panel.frame.contains(NSEvent.mouseLocation) else { return }
+        panel.orderOut(nil)
+    }
 
     /// Snap the panel against the left edge of the open popover, top-aligned.
     /// Our app's only other visible window is the MenuBarExtra popover.

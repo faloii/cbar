@@ -102,6 +102,29 @@ final class ClaudeDataReaderTests: XCTestCase {
         XCTAssertNil(none.weeklyWindowResetAt)
     }
 
+    func testWindowKeepsHowMuchWasWrittenWithTheHourTTL() throws {
+        // Sonnet 5.6 costs exactly half of Opus 5.6 on every rate, so the saving has to be
+        // 50% whatever the TTLs — which needs the 1-hour part of the writes.
+        func turn(_ n: Int, hour: Int, fiveMin: Int) throws -> String {
+            String(data: try JSONSerialization.data(withJSONObject: [
+                "type": "assistant", "timestamp": ts(-600 - Double(n)), "sessionId": "s3", "requestId": "r\(n)",
+                "message": ["id": "m\(n)", "model": "claude-opus-5-6", "usage": [
+                    "input_tokens": 10, "output_tokens": 300,
+                    "cache_creation_input_tokens": hour + fiveMin, "cache_read_input_tokens": 50_000,
+                    "cache_creation": ["ephemeral_1h_input_tokens": hour, "ephemeral_5m_input_tokens": fiveMin]]],
+            ] as [String: Any]), encoding: .utf8)!
+        }
+        try [turn(1, hour: 300_000, fiveMin: 0), turn(2, hour: 0, fiveMin: 100_000)].joined(separator: "\n")
+            .write(to: configDir.appendingPathComponent("projects/proj/opus.jsonl"), atomically: true, encoding: .utf8)
+        let snap = ClaudeDataReader().load(now: now, weeklyResetsAt: now.addingTimeInterval(86400))
+        for window in [snap.windowByModel, snap.weeklyWindowByModel] {
+            let opus = try XCTUnwrap(window.first { $0.model == "Opus 5.6" })
+            XCTAssertEqual(opus.tokens.cacheWrite, 400_000)
+            XCTAssertEqual(opus.hourCacheWrite, 300_000)
+            XCTAssertEqual(ModelRecap.verdict(window: [opus])?.downshiftSaving ?? 0, 0.5, accuracy: 0.001)
+        }
+    }
+
     func testSyntheticTurnsAreNotCounted() throws {
         let before = ClaudeDataReader().load(now: now)
         // Claude Code's zero-usage placeholder ("Login expired"), the latest turn.
@@ -139,6 +162,7 @@ final class ClaudeDataReaderTests: XCTestCase {
         XCTAssertEqual(snap.dailyUsage.reduce(0) { $0 + $1.turns }, 4)
         XCTAssertEqual(snap.dailyCostHistory.reduce(0) { $0 + $1.tokens },
                        (100 + 200 + 1000) + (50 + 50 + 500) + 9_000_000 + (10 + 10))
+        XCTAssertFalse(snap.dailyCostHistory.contains { $0.day == nil })   // the burn baseline reads these
         XCTAssertNotNil(snap.weeklyReview)
     }
 

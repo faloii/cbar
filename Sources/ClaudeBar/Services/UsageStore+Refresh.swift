@@ -221,9 +221,10 @@ extension UsageStore {
         }
     }
 
-    /// Driven by the popover's onAppear/onDisappear: refresh on open and use the
-    /// user's interval while visible; back off to the idle cadence when closed.
+    /// Driven by the popover's window: refresh on open and use the user's interval
+    /// while visible; back off to the idle cadence when closed.
     func setPopoverVisible(_ visible: Bool) {
+        guard visible != popoverVisible else { return }
         popoverVisible = visible
         if visible { refresh() }
         restartTimer()

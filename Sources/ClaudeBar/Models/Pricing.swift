@@ -30,9 +30,15 @@ struct ModelPrice {
     /// `hourCache`: the turn wrote with the 1-hour TTL, billed at 2× input instead
     /// of the 5-minute 1.25× (`cacheWrite`).
     func cost(for t: TokenCounts, hourCache: Bool = false) -> Double {
+        cost(for: t, hourCacheWrite: hourCache ? t.cacheWrite : 0)
+    }
+
+    /// For summed turns: `hourCacheWrite` of the cache writes used the 1-hour TTL.
+    func cost(for t: TokenCounts, hourCacheWrite: Int) -> Double {
         (Double(t.input)      * input
          + Double(t.output)     * output
-         + Double(t.cacheWrite) * (hourCache ? input * 2 : cacheWrite)
+         + Double(t.cacheWrite - hourCacheWrite) * cacheWrite
+         + Double(hourCacheWrite) * input * 2
          + Double(t.cacheRead)  * cacheRead) / 1_000_000.0
     }
 

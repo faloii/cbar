@@ -258,8 +258,8 @@ struct SettingsView: View {
     }
 
     /// Modal prompt for the resume command — an app-modal alert can take keyboard
-    /// focus, unlike this non-key Settings panel. (Opening it dismisses the popover,
-    /// and Settings with it; the saved value is there next time.)
+    /// focus, unlike this non-key Settings panel. (Opening it can dismiss the popover;
+    /// the saved value is there next time.)
     private func editResumeCommand(initial: String? = nil, note: String? = nil) {
         let alert = NSAlert()
         alert.messageText = "자동 재개 명령"

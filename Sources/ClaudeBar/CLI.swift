@@ -65,6 +65,17 @@ enum CLI {
         return projectionNote(p, caution: caution, now: now)
     }
 
+    /// What a per-model cap means next to the weekly limit, or nil to print nothing.
+    /// "Runs out before the weekly limit" only when that's where its pace is heading:
+    /// it used to follow "lasts past reset" at 9% used.
+    static func capNote(_ c: ScopedCapStatus, weekly: Projection?) -> String? {
+        guard c.bindsFirst else { return nil }
+        if c.cap.window.utilization >= 100 { return "\(c.cap.model) only — other models can still use the weekly limit" }
+        guard c.projection.verdict == .atRisk, let full = c.projection.timeToFull else { return nil }
+        if let w = weekly, w.verdict == .atRisk, let weekFull = w.timeToFull, weekFull <= full { return nil }
+        return "runs out before the weekly limit — \(c.cap.model) stops first"
+    }
+
     /// What the session and weekly notes say instead of "lasts past reset" when that may
     /// not hold. By the rules of the popover's session line (`WorkTimeLine`), the week
     /// first, so the two agree. A week that could run out before the session does can't be
@@ -130,11 +141,7 @@ enum CLI {
                     let sc = c.cap
                     // Its pace only matters when it stops before the weekly limit does.
                     limit("Weekly \(sc.model)", sc.window, c.bindsFirst ? c.projection : nil)
-                    if c.bindsFirst {
-                        line("", sc.window.utilization >= 100
-                             ? "\(sc.model) only — other models can still use the weekly limit"
-                             : "runs out before the weekly limit — \(sc.model) stops first")
-                    }
+                    if let note = capNote(c, weekly: wp) { line("", note) }
                     if let a = sc.allowancePctOfWeekly {
                         line("", "cap: \(Int(a.rounded()))% of weekly"
                              + (sc.usedPctOfWeekly.map { ", used \(Int($0.rounded()))% of weekly" } ?? ""))

@@ -38,6 +38,9 @@ struct ModelWindowUsage: Identifiable {
     var tokens: TokenCounts
     var cost: Double
     var requests: Int
+    /// How much of `tokens.cacheWrite` used the 1-hour TTL (billed at 2× input) —
+    /// needed to price the same tokens on another model.
+    var hourCacheWrite = 0
 }
 
 /// One project's share of the last 7 days of usage — "which project is eating the
@@ -177,6 +180,11 @@ struct UsageSnapshot {
 struct DailyCost: Identifiable {
     var id: String { date }
     let date: String     // "yyyy-MM-dd"
+    let day: Date?       // `date`, parsed — too slow to redo on every popover redraw
     let tokens: Int
     let cost: Double
+
+    init(date: String, tokens: Int, cost: Double) {
+        self.date = date; self.day = DateParse.day(date); self.tokens = tokens; self.cost = cost
+    }
 }

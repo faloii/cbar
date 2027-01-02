@@ -190,6 +190,7 @@ struct ClaudeDataReader {
                     mw.tokens += tokens
                     mw.cost += cost
                     mw.requests += 1
+                    if r.hourCache == true { mw.hourCacheWrite += tokens.cacheWrite }
                     weekWinByModel[key] = mw
                 }
                 byProject[proj] = pAcc
@@ -206,6 +207,7 @@ struct ClaudeDataReader {
                 mw.tokens += tokens
                 mw.cost += cost
                 mw.requests += 1
+                if r.hourCache == true { mw.hourCacheWrite += tokens.cacheWrite }
                 winByModel[key] = mw
             }
 
