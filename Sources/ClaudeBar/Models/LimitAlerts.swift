@@ -230,15 +230,17 @@ enum LimitAlerts {
             let m = c.cap.model
             let u = c.cap.window.utilization
             let crossed = capTiers.lastIndex(where: { u >= $0 }).map { $0 + 1 } ?? 0
+            let first = c.fillsFirst(weekly: weeklyProjection)
             if crossed > (capTier[m] ?? 0), c.bindsFirst {
                 switch crossed {
                 case 1:
                     out.append(LimitAlert(id: "cap-\(m)-75", title: "\(m) 전용 한도 75%",
-                        body: "\(m) 몫의 3/4을 썼어요. 주간 한도보다 \(m) 한도가 먼저 차요. 가벼운 작업은 다른 모델로 옮기세요.",
+                        body: "\(m) 몫의 3/4을 썼어요. \(first ? "주간 한도보다 \(m) 한도가 먼저 차요." : "다 쓰면 \(m) 모델만 막혀요.") 가벼운 작업은 다른 모델로 옮기세요.",
                         urgency: .nudge))
                 case 2:
-                    out.append(LimitAlert(id: "cap-\(m)-90", title: "\(m) 전용 한도 90% — 곧 \(m)만 막혀요",
-                        body: "주간 한도가 남아도 \(m) 모델은 곧 못 써요. 남은 작업은 다른 모델로 돌리세요."))
+                    out.append(LimitAlert(id: "cap-\(m)-90", title: "\(m) 전용 한도 90%" + (first ? " — 곧 \(m)만 막혀요" : ""),
+                        body: first ? "주간 한도가 남아도 \(m) 모델은 곧 못 써요. 남은 작업은 다른 모델로 돌리세요."
+                            : "다 쓰면 \(m) 모델만 막혀요. 꼭 필요하지 않은 작업은 다른 모델로 돌리세요."))
                 default:
                     let when = c.cap.window.resetsAt.map { "\(Fmt.mediumCountdown(to: $0, from: now)) 뒤 리셋까지" } ?? "리셋까지"
                     out.append(LimitAlert(id: "cap-\(m)-100", title: "\(m) 전용 한도 도달",
@@ -246,9 +248,10 @@ enum LimitAlerts {
                 }
             }
             capTier[m] = crossed
-            // Trajectory, like the weekly one: only once exhaustion is near.
+            // Trajectory, like the weekly one: only once exhaustion is near, and not while
+            // the week fills sooner (its own alert covers that).
             let p = c.projection
-            if c.bindsFirst, crossed < capTiers.count, p.verdict == .atRisk,
+            if first, crossed < capTiers.count,
                let ttf = p.timeToFull, ttf <= weeklyRiskHorizon, !capRisk.contains(m) {
                 capRisk.insert(m)
                 out.append(LimitAlert(id: "risk-cap-\(m)", title: "\(m) 전용 한도 곧 소진",

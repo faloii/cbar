@@ -2400,6 +2400,48 @@ final class LimitAlertsTests: XCTestCase {
         XCTAssertEqual(note(cap: 100, weekly: 60), "Fable only — other models can still use the weekly limit")
     }
 
+    /// Weekly 80% / Fable 75%: the week fills in 18h and Fable in 24h, yet the tip and the
+    /// alerts said Fable runs out first and the week has room.
+    func testOnlyACapFillingBeforeTheWeekIsSaidToRunOutFirst() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func texts(cap: Double, weekly: Double, daysIn: Double = 3) -> (tip: String?, alerts: [String: String]) {
+            let reset = now.addingTimeInterval((7 - daysIn) * 86400)
+            let week = LimitWindow(utilization: weekly, resetsAt: reset)
+            let wp = Projection.paced(util: weekly, resetsAt: reset, windowSeconds: 7 * 86400, now: now)
+            let caps = ScopedCapStatus.evaluate(
+                scoped: [ScopedWeeklyLimit(model: "Fable", window: LimitWindow(utilization: cap, resetsAt: reset),
+                                           allowancePctOfWeekly: 50, usedPctOfWeekly: cap / 2)],
+                weekly: week, now: now)
+            var state = LimitAlertState()
+            let alerts = LimitAlerts.evaluate(session: nil, weekly: week, sessionProjection: nil, weeklyProjection: wp,
+                                              status: nil, warnThreshold: 90, scopedCaps: caps, state: &state, now: now)
+            let tips = Advice.compute(session: nil, weekly: wp, sessionUtil: nil, weeklyUtil: weekly, models: [],
+                                      warnThreshold: 90, now: now, scopedCaps: caps)
+            return (tips.first { $0.kind == .modelCap }?.text,
+                    Dictionary(uniqueKeysWithValues: alerts.filter { $0.id.contains("cap-") }.map { ($0.id, $0.title + " " + $0.body) }))
+        }
+        let claims = ["먼저 차요", "곧", "주간 한도는 남으니", "주간 한도가 남아도", "이 페이스면"]
+        // The week fills first; or nothing fills before the reset.
+        for (cap, weekly, daysIn) in [(75.0, 80.0, 3.0), (92, 94, 3), (78, 60, 6.5), (92, 60, 6.8)] {
+            let t = texts(cap: cap, weekly: weekly, daysIn: daysIn)
+            XCTAssertEqual(t.alerts.count, 1, "\(t.alerts)")   // the level crossed is still news
+            for s in [t.tip ?? "nil"] + t.alerts.values {
+                XCTAssertTrue(s.contains("다 쓰면 Fable 모델만 막혀요"), s)
+                for c in claims { XCTAssertFalse(s.contains(c), s) }
+            }
+        }
+        // Below 75% only the pace was worth a tip, and the week gets there first.
+        XCTAssertNil(texts(cap: 50, weekly: 70).tip)
+        // Really first: said as before, even when the week is on pace to fill later.
+        for weekly in [40.0, 70] {
+            let t = texts(cap: 76, weekly: weekly)
+            XCTAssertTrue(t.tip?.contains("주간 한도보다 먼저 차요. 이 페이스면") ?? false, t.tip ?? "nil")
+            XCTAssertTrue(t.alerts["cap-Fable-75"]?.contains("먼저 차요") ?? false)
+            XCTAssertTrue(t.alerts["risk-cap-Fable"]?.contains("주간 한도는 남으니") ?? false)
+        }
+        XCTAssertTrue(texts(cap: 92, weekly: 40).alerts["cap-Fable-90"]?.contains("곧 Fable만 막혀요") ?? false)
+    }
+
     /// Nothing can run in a full week, so "lasts past reset" under the session is moot.
     func testCLISessionNoteInAFullWeek() {
         let now = Date(timeIntervalSince1970: 1_800_000_000), reset = now.addingTimeInterval(7200)

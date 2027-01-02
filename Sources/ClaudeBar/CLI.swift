@@ -71,8 +71,7 @@ enum CLI {
     static func capNote(_ c: ScopedCapStatus, weekly: Projection?) -> String? {
         guard c.bindsFirst else { return nil }
         if c.cap.window.utilization >= 100 { return "\(c.cap.model) only — other models can still use the weekly limit" }
-        guard c.projection.verdict == .atRisk, let full = c.projection.timeToFull else { return nil }
-        if let w = weekly, w.verdict == .atRisk, let weekFull = w.timeToFull, weekFull <= full { return nil }
+        guard c.fillsFirst(weekly: weekly) else { return nil }
         return "runs out before the weekly limit — \(c.cap.model) stops first"
     }
 

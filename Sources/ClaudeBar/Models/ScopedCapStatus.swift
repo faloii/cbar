@@ -18,6 +18,16 @@ struct ScopedCapStatus: Equatable, Identifiable {
 
     static let windowSeconds: TimeInterval = 7 * 24 * 3600
 
+    /// On pace to fill before its reset, and sooner than the week does. `bindsFirst` only
+    /// compares what's left: at weekly 80% / Fable 75% less is left of the cap, yet the
+    /// week fills in 18h and the cap in 24h. Anything saying the cap runs out first, or
+    /// that only its model will stop, needs this.
+    func fillsFirst(weekly: Projection?) -> Bool {
+        guard bindsFirst, projection.verdict == .atRisk, let full = projection.timeToFull else { return false }
+        if let w = weekly, w.verdict == .atRisk, let weekFull = w.timeToFull, weekFull <= full { return false }
+        return true
+    }
+
     var risk: WindowRisk {
         WindowRisk(utilization: cap.window.utilization, projection: projection, imminentWindow: 24 * 3600)
     }
