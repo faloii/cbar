@@ -3040,6 +3040,26 @@ final class AuditFixTests: XCTestCase {
         XCTAssertEqual(next.records.map(\.dedupKey), ["m2:r2"])  // only the completed tail
     }
 
+    /// The file is read in 64 KB chunks: no line may be lost or cut where two chunks meet.
+    func testParseKeepsLinesThatMeetOrSpanAChunkEdge() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cbar-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func line(_ id: Int) -> String {
+            #"{"type":"assistant","timestamp":"2026-10-20T01:00:00Z","sessionId":"s","requestId":"r\#(id)","message":{"id":"m\#(id)","model":"x","usage":{"input_tokens":1,"output_tokens":2}}}"#
+        }
+        let chunk = 1 << 16
+        // The first newline lands just before, on, and just after the edge; then a tool
+        // result three chunks long, and an empty line.
+        for length in (chunk - 2)...(chunk + 1) {
+            let filler = String(repeating: "x", count: length)
+            let text = [filler, line(1), String(repeating: "y", count: 3 * chunk), "", line(2), line(3)].joined(separator: "\n") + "\n"
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            let parsed = ClaudeDataReader().parse(fileAt: url)
+            XCTAssertEqual(parsed.records.map(\.dedupKey), ["m1:r1", "m2:r2", "m3:r3"], "\(length)")
+            XCTAssertEqual(parsed.offset, UInt64(text.utf8.count))
+        }
+    }
+
     func testWeeklyBlockClearingFiresFreedOnceAndDisarmsAutoResume() {
         var s = LimitAlertState()
         let session = LimitWindow(utilization: 60, resetsAt: now.addingTimeInterval(3600))

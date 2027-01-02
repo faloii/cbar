@@ -491,7 +491,6 @@ struct ClaudeDataReader {
         var out: [LogRecord] = []
         var buffer = Data()
         var consumed = offset
-        let newline = UInt8(0x0A)
         var strings = StringPool()
 
         // `read(upToCount:)` hands back autoreleased storage: without a pool per
@@ -499,7 +498,7 @@ struct ClaudeDataReader {
         while let chunk = autoreleasepool(invoking: { try? handle.read(upToCount: 1 << 16) }), !chunk.isEmpty {
             buffer.append(chunk)
             var start = buffer.startIndex
-            while let nl = buffer[start...].firstIndex(of: newline) {
+            while let nl = Self.nextNewline(in: buffer, from: start) {
                 // Per-line pool: JSONSerialization's objects are autoreleased, and a
                 // GCD work item (one whole file here) otherwise holds every line's
                 // parse tree until the file is done.
@@ -581,6 +580,16 @@ struct ClaudeDataReader {
             isSidechain: obj["isSidechain"] as? Bool ?? false,
             hourCache: hourCache
         )
+    }
+
+    /// `memchr`, not `firstIndex(of:)`: that walks `Data` byte by byte, which was most of
+    /// the 20 s a first scan of 3.4 GB took (4 s this way).
+    private static func nextNewline(in data: Data, from start: Data.Index) -> Data.Index? {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return nil }
+            let offset = start - data.startIndex
+            return memchr(base + offset, 0x0A, raw.count - offset).map { data.startIndex + (UnsafeRawPointer($0) - base) }
+        }
     }
 
     private static let assistantToken = Data("\"assistant\"".utf8)
